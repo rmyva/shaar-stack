@@ -14,16 +14,16 @@ FAMILY = {
     "libp2p-swarm": "0.48.0",
     "libp2p-relay": "0.22.0",
     "libp2p-request-response": "0.30.0",
-    "simple-dns": "0.12.0",
+    "simple-dns": "0.13.1",
 }
 DEPENDENCIES = '''[dependencies]
 libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519", "tokio", "tcp", "dns", "noise", "yamux", "kad", "identify", "relay", "request-response", "macros"] }
 libp2p-swarm = "=0.48.0"
 libp2p-relay = "=0.22.0"
 libp2p-request-response = "=0.30.0"
-iroh = { version = "=1.3.0", default-features = false, features = ["tls-ring", "unstable-custom-transports"] }
-n0-watcher = "=1.0.0"
-noq-udp = "=1.3.0"
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring", "unstable-custom-transports"] }
+n0-watcher = "=1.0.1"
+noq-udp = "=1.7.0"
 futures = "=0.3.34"
 tokio = { version = "=1.54.1", features = ["rt", "net", "sync", "time", "macros"] }
 '''
@@ -42,7 +42,7 @@ def create(repository, destination, relay_source, swarm_source, kad_source, dns_
     kad_source = kad_source.resolve()
     dns_source = dns_source.resolve()
     resolver_source = resolver_source.resolve()
-    simple_dns_source = (simple_dns_source or repository / "target/p2p/simple-dns/simple-dns-0.12.0").resolve()
+    simple_dns_source = (simple_dns_source or repository / "target/p2p/simple-dns/simple-dns-0.13.1").resolve()
     if not (simple_dns_source / "Cargo.toml").is_file():
         raise ValueError("reviewed simple-dns source is missing")
     from discovery.simple_dns import prepare as simple_dns_prepare
@@ -60,7 +60,7 @@ def create(repository, destination, relay_source, swarm_source, kad_source, dns_
         raise ValueError("reviewed bounded relay source is missing")
     manifest = (repository / "Cargo.toml").read_text(encoding="utf-8")
     for package in ("iroh", "noq-proto", "noq"):
-        relative = f"target/backend/{package}/{package}-1.3.0"
+        relative = f"target/backend/{package}/{package}-1.7.0"
         actual = (repository / relative).resolve()
         if not (actual / "Cargo.toml").is_file():
             raise ValueError("production backend must be prepared before candidate resolution")
@@ -104,14 +104,14 @@ def validate(old, new, metadata, relay_source, swarm_source, kad_source, dns_sou
     previous = identities(old)
     current = identities(new)
     if simple_dns_source is None:
-        simple_dns_source = Path(__file__).resolve().parents[3] / "target/p2p/simple-dns/simple-dns-0.12.0"
+        simple_dns_source = Path(__file__).resolve().parents[3] / "target/p2p/simple-dns/simple-dns-0.13.1"
     simple_dns_source = Path(simple_dns_source).resolve()
     registry_kad = ("libp2p-kad", "0.49.0", "registry+https://github.com/rust-lang/crates.io-index",
                     "973caa45045e53f3cf1cf3d596888b82602b30640fd75485836c81aa66e7c38a")
     prepared_kad = ("libp2p-kad", "0.49.0", None, None)
     replaced = registry_kad in previous and registry_kad not in current and prepared_kad in current
-    registry_simple_dns = ("simple-dns", "0.12.0", "registry+https://github.com/rust-lang/crates.io-index", "2b6f884fa9a8d48101774bfbd3aeb81e968dd22cffd19a372da69f183db22c1a")
-    prepared_simple_dns = ("simple-dns", "0.12.0", None, None)
+    registry_simple_dns = ("simple-dns", "0.13.1", "registry+https://github.com/rust-lang/crates.io-index", "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7")
+    prepared_simple_dns = ("simple-dns", "0.13.1", None, None)
     simple_dns_replaced = registry_simple_dns in previous and registry_simple_dns not in current and prepared_simple_dns in current
     retained = previous - {registry_kad} if replaced else previous
     registry_dns = ("libp2p-dns", "0.45.0", "registry+https://github.com/rust-lang/crates.io-index",
@@ -141,7 +141,7 @@ def validate(old, new, metadata, relay_source, swarm_source, kad_source, dns_sou
     if len(resolver_lock) != 1 or resolver_lock[0].get("source") is not None or resolver_lock[0].get("checksum") is not None:
         raise ValueError("candidate resolver lock must use the reviewed path identity")
     simple_dns_lock = [p for p in new["package"] if p["name"] == "simple-dns"]
-    if (len(simple_dns_lock) != 1 or simple_dns_lock[0].get("version") != "0.12.0"
+    if (len(simple_dns_lock) != 1 or simple_dns_lock[0].get("version") != "0.13.1"
             or simple_dns_lock[0].get("source") is not None or simple_dns_lock[0].get("checksum") is not None):
         raise ValueError("candidate simple-dns lock must use the reviewed path identity")
     # An identity substitution must not silently change an existing package's edges.
@@ -173,7 +173,7 @@ def validate(old, new, metadata, relay_source, swarm_source, kad_source, dns_sou
     if len(simple_dns_packages) != 1:
         raise ValueError("candidate dependency family differs from reviewed source APIs")
     simple_dns_package = simple_dns_packages[0]
-    if (simple_dns_package["version"] != "0.12.0" or simple_dns_package["id"] not in resolved
+    if (simple_dns_package["version"] != "0.13.1" or simple_dns_package["id"] not in resolved
             or simple_dns_package["source"] is not None):
         raise ValueError("candidate did not resolve the prepared source: simple-dns")
     if Path(simple_dns_package["manifest_path"]).resolve() != (simple_dns_source / "Cargo.toml").resolve():

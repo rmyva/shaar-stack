@@ -68,7 +68,7 @@ class RecipeIntegrity(unittest.TestCase):
                         runner.validate_output_paths(destination, receipt)
 
     def test_graph_lock_and_metadata_mutations_are_rejected(self):
-        raw = ("version = 3\n\n[[package]]\nname = \"simple-dns\"\nversion = \"0.12.0\"\n"
+        raw = ("version = 3\n\n[[package]]\nname = \"simple-dns\"\nversion = \"0.13.1\"\n"
                f"source = \"{graph.REGISTRY}\"\nchecksum = \"{graph.SIMPLE_CHECKSUM}\"\ndependencies = [\"dep 1.0.0\"]\n\n"
                f"[[package]]\nname = \"dep\"\nversion = \"1.0.0\"\nsource = \"{graph.REGISTRY}\"\nchecksum = \"{'a' * 64}\"\n")
         candidate = graph.rewrite_lock(raw.encode(), "simple")
@@ -88,7 +88,7 @@ class RecipeIntegrity(unittest.TestCase):
         simple_path = str(Path("simple/Cargo.toml").resolve())
         baseline = {"workspace_root": "workspace", "packages": [
             {"id": "root", "name": "iroh-dns", "version": "1.7.0", "source": None, "manifest_path": root_path},
-            {"id": "dns", "name": "simple-dns", "version": "0.12.0", "source": graph.REGISTRY, "manifest_path": "registry/Cargo.toml"},
+            {"id": "dns", "name": "simple-dns", "version": "0.13.1", "source": graph.REGISTRY, "manifest_path": "registry/Cargo.toml"},
             {"id": "dep", "name": "dep", "version": "1.0.0", "source": graph.REGISTRY, "manifest_path": "registry/dep/Cargo.toml"}],
             "resolve": {"root": "root", "nodes": [
                 {"id": "root", "features": [], "deps": [{"name": "alias", "pkg": "dns", "dep_kinds": [{"kind": None, "target": None}]}]},

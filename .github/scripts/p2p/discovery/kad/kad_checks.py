@@ -133,7 +133,7 @@ class PreparationChecks(unittest.TestCase):
 
 class IdentityChecks(unittest.TestCase):
     def setUp(self):
-        self.roots = [Path("relay"), Path("swarm"), Path("kad"), Path("dns"), Path("resolver"), REPOSITORY / "target/p2p/simple-dns/simple-dns-0.12.0"]
+        self.roots = [Path("relay"), Path("swarm"), Path("kad"), Path("dns"), Path("resolver"), REPOSITORY / "target/p2p/simple-dns/simple-dns-0.13.1"]
         self.old = {"package": [{"name": "unrelated", "version": "1", "source": "registry", "checksum": "keep"}]}
         self.new = copy.deepcopy(self.old)
         self.metadata = {"packages": [], "resolve": {"nodes": []}}
@@ -147,11 +147,11 @@ class IdentityChecks(unittest.TestCase):
             self.metadata["resolve"]["nodes"].append({"id": identity})
         self.old["package"].append({"name": "libp2p-kad", "version": kad.VERSION,
                                     "source": "registry+https://github.com/rust-lang/crates.io-index", "checksum": kad.DIGEST})
-        self.old["package"].append({"name": "simple-dns", "version": "0.12.0",
+        self.old["package"].append({"name": "simple-dns", "version": "0.13.1",
                                     "source": "registry+https://github.com/rust-lang/crates.io-index",
-                                    "checksum": "2b6f884fa9a8d48101774bfbd3aeb81e968dd22cffd19a372da69f183db22c1a"})
+                                    "checksum": "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7"})
         self.new["package"] = [package for package in self.new["package"] if package["name"] != "simple-dns"]
-        self.new["package"].append({"name": "simple-dns", "version": "0.12.0", "source": None})
+        self.new["package"].append({"name": "simple-dns", "version": "0.13.1", "source": None})
 
     def test_only_exact_reviewed_registry_identity_can_be_replaced(self):
         result = graph.validate(self.old, self.new, self.metadata, *self.roots)

@@ -9,13 +9,13 @@
 # SSLKEYLOGFILE: CI creates target/iroh-paths/sslkeylog.txt BEFORE the cargo
 # process starts and exports SSLKEYLOGFILE pointing at it. It holds
 # test-only synthetic keys for the in-memory transport; harmless today, but
-# a later substage may wire iroh v1.3.0's public `Builder::keylog(bool)`
+# a later substage may wire iroh v1.7.0's public `Builder::keylog(bool)`
 # (iroh/src/endpoint.rs, rustls KeyLogFile via iroh/src/tls.rs), which reads
 # exactly this variable.
 #
 # IROH_TEST_QLOG is deliberately NOT set: this substage uses the PUBLIC
 # `QuicTransportConfig::builder().qlog_from_path(dir, prefix)` API
-# (iroh v1.3.0, feature "qlog"); no env gate is involved.
+# (iroh v1.7.0, feature "qlog"); no env gate is involved.
 #
 # Usage: ci/ensure-lockfile.sh [extra cargo args...]
 set -euo pipefail

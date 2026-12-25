@@ -10,9 +10,9 @@ MAX_POLICY_BYTES = 64 * 1024
 MAX_PACKAGES = 4096
 MAX_ID_LENGTH = 4096
 PREPARED = {
-    "iroh": ("1.3.0", "target/backend/iroh/iroh-1.3.0"),
-    "noq": ("1.3.0", "target/backend/noq/noq-1.3.0"),
-    "noq-proto": ("1.3.0", "target/backend/noq-proto/noq-proto-1.3.0"),
+    "iroh": ("1.7.0", "target/backend/iroh/iroh-1.7.0"),
+    "noq": ("1.7.0", "target/backend/noq/noq-1.7.0"),
+    "noq-proto": ("1.7.0", "target/backend/noq-proto/noq-proto-1.7.0"),
     "hickory-resolver": ("0.26.3", "target/p2p/resolver/hickory-resolver-0.26.3"),
     "libp2p-dns": ("0.45.0", "target/p2p/dns/libp2p-dns-0.45.0"),
     "libp2p-kad": ("0.49.0", "target/p2p/kad/libp2p-kad-0.49.0"),

@@ -22,7 +22,7 @@ class GraphChecks(unittest.TestCase):
         self.kad = Path(self.temporary.name) / "kad"
         self.dns = Path(self.temporary.name) / "dns"
         self.resolver = Path(self.temporary.name) / "resolver"
-        self.simple_dns = Path(__file__).resolve().parents[3] / "target/p2p/simple-dns/simple-dns-0.12.0"
+        self.simple_dns = Path(__file__).resolve().parents[3] / "target/p2p/simple-dns/simple-dns-0.13.1"
         self.old = {"package": [{"name": "bytes", "version": "1.12.1", "source": "registry", "checksum": "old"}]}
         self.new = copy.deepcopy(self.old)
         self.metadata = {"packages": [], "resolve": {"nodes": []}}
@@ -38,7 +38,7 @@ class GraphChecks(unittest.TestCase):
 
         simple_dns = next(package for package in self.new["package"] if package["name"] == "simple-dns")
         simple_dns["dependencies"] = ["kept-edge"]
-        self.old["package"].append({"name": "simple-dns", "version": "0.12.0", "source": "registry+https://github.com/rust-lang/crates.io-index", "checksum": "2b6f884fa9a8d48101774bfbd3aeb81e968dd22cffd19a372da69f183db22c1a", "dependencies": ["kept-edge"]})
+        self.old["package"].append({"name": "simple-dns", "version": "0.13.1", "source": "registry+https://github.com/rust-lang/crates.io-index", "checksum": "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7", "dependencies": ["kept-edge"]})
 
     def test_simple_dns_registry_identity_replacement_preserves_edges(self):
         receipt = graph.validate(self.old, self.new, self.metadata, self.relay, self.swarm, self.kad, self.dns, self.resolver, self.simple_dns)
@@ -111,7 +111,7 @@ class GraphChecks(unittest.TestCase):
         sdk.mkdir(parents=True)
         root = '[workspace]\nmembers = ["crates/shaar-p2p"]\n[patch.crates-io]\n'
         for name in ("iroh", "noq-proto", "noq"):
-            relative = f"target/backend/{name}/{name}-1.3.0"
+            relative = f"target/backend/{name}/{name}-1.7.0"
             source = repository / relative
             source.mkdir(parents=True)
             (source / "Cargo.toml").write_text("source fixture", encoding="utf-8")
@@ -122,7 +122,7 @@ class GraphChecks(unittest.TestCase):
             root += 'libp2p-kad = { path = "target/p2p/kad/libp2p-kad-0.49.0" }\n'
             root += 'libp2p-relay = { path = "target/p2p/relay/libp2p-relay-0.22.0" }\n'
             root += 'libp2p-swarm = { path = "target/p2p/swarm/libp2p-swarm-0.48.0" }\n'
-            root += 'simple-dns = { path = "target/p2p/simple-dns/simple-dns-0.12.0" }\n'
+            root += 'simple-dns = { path = "target/p2p/simple-dns/simple-dns-0.13.1" }\n'
         (repository / "Cargo.toml").write_text(root, encoding="utf-8")
         (repository / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
         dependencies = graph.DEPENDENCIES if adopted else "[dependencies]\n"

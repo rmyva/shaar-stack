@@ -79,7 +79,7 @@ def checked(argv: list[str], *, cwd: Path = ROOT, log_name: str) -> str:
 
 def archive_args() -> dict[str, Path]:
     names = {"adapter": "adapter-source.tar.gz", "mainline": "n0-mainline-0.7.0.crate", "future": "n0-future-0.3.2.crate",
-             "bencode": "serde_bencode-0.2.4.crate", "dns": "iroh-dns-1.3.0.crate",
+             "bencode": "serde_bencode-0.2.4.crate", "dns": "iroh-dns-1.7.0.crate",
              "multibase": "multibase-0.9.3.crate"}
     paths = {name: ARCHIVE_DIR / filename for name, filename in names.items()}
     missing = [str(path) for path in paths.values() if not path.is_file() or path.is_symlink()]

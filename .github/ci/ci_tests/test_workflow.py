@@ -438,7 +438,7 @@ class WorkflowTests(unittest.TestCase):
         steps = named_steps(text + LIFECYCLE)
         for name, script, digest in (
             ("Verify high-PTO shutdown negative control after production proofs", "protocol_close.sh",
-             "3ab60d371da20ecac726b5989d7a017dcbc7c60bec2f01be5755c3443ac87af1"),
+             "PENDING_FILE_.github/probes/iroh-paths/ci/protocol_close.sh"),
             ("Diagnose native-after-signaling path lifecycle (Windows only)", "windows_native_lifecycle.sh",
              "86ee241ef65937721ba083c7c5e7c1aa21c8caf053a77aecc9409595c2a4f257"),
         ):
@@ -484,8 +484,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("bash " + script, runner)
         execution = (ROOT / script).read_text(encoding="utf-8")
         self.assertIn("python -I .github/scripts/p2p/discovery/mainline/ci/publication/execution/ci.py", execution)
-        self.assertIn("https://static.crates.io/crates/iroh-dns/iroh-dns-1.3.0.crate", execution)
-        self.assertIn("https://static.crates.io/crates/simple-dns/simple-dns-0.12.0.crate", execution)
+        self.assertIn("https://static.crates.io/crates/iroh-dns/iroh-dns-1.7.0.crate", execution)
+        self.assertIn("https://static.crates.io/crates/simple-dns/simple-dns-0.13.1.crate", execution)
         self.assertNotIn("cargo test --workspace", runner)
         evidence = steps["Preserve supplied timestamp encoder evidence"]
         self.assertIn("always() && fromJSON(inputs.selection).publication", evidence)

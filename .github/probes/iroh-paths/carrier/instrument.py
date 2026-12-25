@@ -29,7 +29,7 @@ def digest(data):
 
 def package(root, name):
     manifest = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf-8"))
-    if manifest["package"]["name"] != name or manifest["package"]["version"] != "1.3.0":
+    if manifest["package"]["name"] != name or manifest["package"]["version"] != "1.7.0":
         raise ValueError("prepared fixture dependency identity changed: " + name)
 
 

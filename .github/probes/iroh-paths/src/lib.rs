@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! Custom-only baseline for the iroh v1.3.0 transport feasibility gate.
+//! Custom-only baseline for the iroh v1.7.0 transport feasibility gate.
 //!
 //! The fixture provides bounded datagram queues, an authenticated echo
 //! connection, and per-file/direction qlog calibration. The sole transport

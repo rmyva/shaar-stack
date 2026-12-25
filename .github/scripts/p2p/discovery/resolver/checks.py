@@ -152,7 +152,7 @@ class IdentityChecks(unittest.TestCase):
         names = ("libp2p-relay", "libp2p-swarm", "libp2p-kad", "libp2p-dns", "hickory-resolver")
         self.roots = [Path(name) for name in ("relay", "swarm", "kad", "dns", "resolver")]
         paths = dict(zip(names, self.roots))
-        self.simple_dns = REPOSITORY / "target/p2p/simple-dns/simple-dns-0.12.0"
+        self.simple_dns = REPOSITORY / "target/p2p/simple-dns/simple-dns-0.13.1"
         paths["simple-dns"] = self.simple_dns
         self.old = {"package": [{"name": "unrelated", "version": "1", "source": "registry", "checksum": "keep", "dependencies": ["kept"]}]}
         self.new = copy.deepcopy(self.old)

@@ -167,7 +167,7 @@ class PreparationChecks(unittest.TestCase):
 class IdentityChecks(unittest.TestCase):
     def setUp(self):
         self.roots = [Path(name) for name in ("relay", "swarm", "kad", "dns", "resolver")]
-        self.simple_dns = REPOSITORY / "target/p2p/simple-dns/simple-dns-0.12.0"
+        self.simple_dns = REPOSITORY / "target/p2p/simple-dns/simple-dns-0.13.1"
         paths = dict(zip(("libp2p-relay", "libp2p-swarm", "libp2p-kad", "libp2p-dns", "hickory-resolver"), self.roots))
         paths["simple-dns"] = self.simple_dns
         self.old = {"package": [{"name": "unrelated", "version": "1", "source": "registry", "checksum": "keep", "dependencies": ["kept"]}]}

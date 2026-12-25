@@ -435,7 +435,7 @@ class GraphTests(unittest.TestCase):
             {"name": "shaar", "version": "0.1.0", "dependencies": ["serde", "iroh-dns"]},
             {"name": "serde", "version": "1.0.229", "source": graph.REGISTRY,
              "checksum": "sum", "dependencies": []},
-            {"name": "iroh-dns", "version": "1.3.0", "source": graph.REGISTRY,
+            {"name": "iroh-dns", "version": "1.7.0", "source": graph.REGISTRY,
              "checksum": "dns-sum", "dependencies": ["serde"]},
         ]}
 
@@ -462,7 +462,7 @@ class GraphTests(unittest.TestCase):
         after["package"][0]["dependencies"] += ["iroh-mainline-address-lookup", "n0-mainline"]
         after["package"].remove(next(item for item in after["package"] if item["name"] == "iroh-dns"))
         after["package"].extend([
-            {"name": "iroh-dns", "version": "1.3.0", "dependencies": ["serde"]},
+            {"name": "iroh-dns", "version": "1.7.0", "dependencies": ["serde"]},
             {"name": "iroh-mainline-address-lookup", "version": "0.6.1", "dependencies": []},
             {"name": "n0-mainline", "version": "0.7.0", "dependencies": []},
             {"name": "serde_bencode", "version": "0.2.4", "dependencies": []},
@@ -475,7 +475,7 @@ class GraphTests(unittest.TestCase):
         after["package"][0]["dependencies"] += ["iroh-mainline-address-lookup", "n0-mainline"]
         after["package"].remove(next(item for item in after["package"] if item["name"] == "iroh-dns"))
         after["package"].extend([
-            {"name": "iroh-dns", "version": "1.3.0", "dependencies": ["serde"]},
+            {"name": "iroh-dns", "version": "1.7.0", "dependencies": ["serde"]},
             {"name": "iroh-mainline-address-lookup", "version": "0.6.1", "dependencies": []},
             {"name": "n0-mainline", "version": "0.7.0", "dependencies": [
                 "crc", "dyn-clone"]},

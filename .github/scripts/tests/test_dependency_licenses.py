@@ -93,12 +93,12 @@ class DependencyLicenseTests(unittest.TestCase):
             output.close()
 
     def test_list_probe_checks_bounds_schema_duplicates_and_selection(self):
-        iroh = "iroh 1.3.0 path+file:///work/target/backend/iroh/iroh-1.3.0"
+        iroh = "iroh 1.7.0 path+file:///work/target/backend/iroh/iroh-1.7.0"
         atto = "attohttpc 0.30.1 registry+https://example.invalid/index"
         prepared = [
             iroh,
-            "noq 1.3.0 path+file:///work/target/backend/noq/noq-1.3.0",
-            "noq-proto 1.3.0 path+file:///work/target/backend/noq-proto/noq-proto-1.3.0",
+            "noq 1.7.0 path+file:///work/target/backend/noq/noq-1.7.0",
+            "noq-proto 1.7.0 path+file:///work/target/backend/noq-proto/noq-proto-1.7.0",
             "hickory-resolver 0.26.3 path+file:///work/target/p2p/resolver/hickory-resolver-0.26.3",
             "libp2p-dns 0.45.0 path+file:///work/target/p2p/dns/libp2p-dns-0.45.0",
             "libp2p-kad 0.49.0 path+file:///work/target/p2p/kad/libp2p-kad-0.49.0",
@@ -137,11 +137,11 @@ class DependencyLicenseTests(unittest.TestCase):
                 probe.summarize(json.dumps(missing).encode())
         wrong_path = dict(data)
         del wrong_path[iroh]
-        wrong_path["iroh 1.3.0 path+file:///work/other/iroh-1.3.0"] = {"licenses": ["MIT"]}
+        wrong_path["iroh 1.7.0 path+file:///work/other/iroh-1.7.0"] = {"licenses": ["MIT"]}
         with self.assertRaisesRegex(ValueError, "unexpected source path"):
             probe.summarize(json.dumps(wrong_path).encode())
         ambiguous = dict(data)
-        ambiguous["iroh 1.3.0 registry+https://example.invalid/index"] = {"licenses": ["MIT"]}
+        ambiguous["iroh 1.7.0 registry+https://example.invalid/index"] = {"licenses": ["MIT"]}
         with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
             probe.summarize(json.dumps(ambiguous).encode())
         forbidden = dict(data)

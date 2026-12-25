@@ -353,12 +353,12 @@ class BackendSourceTests(unittest.TestCase):
                 key = b.key(name, side)
                 feats[role][key] = ()
                 bindings[role][name] = {
-                    "package": name, "version": b.version(name), "identity": "prepared",
-                    "archive_sha256": source["archive"], "tree_sha256": source[side + "_tree"],
+                    "package": name, "version": b.version(name, side), "identity": "prepared",
+                    "archive_sha256": b.archive(name, side), "tree_sha256": source[side + "_tree"],
                     "manifest_sha256": source[side + "_manifest"],
                     "recipe_sha256": b.recipe(name, side),
                 }
-                unit = _form(name, b.version(name))
+                unit = _form(name, b.version(name, side))
                 unit["package"] = key
                 units[role].append(unit)
             units[role].append(_form("shaar", "0.1.0", deps=(_dep("iroh", units[role][0]),)))
@@ -447,7 +447,7 @@ class BackendSourceTests(unittest.TestCase):
 
     def test_sources_keep_their_own_version_and_recipe_digests(self):
         from baseline import backend_sources as b
-        self.assertEqual((b.version("iroh"), b.version("hickory-resolver")), ("1.3.0", "0.26.3"))
+        self.assertEqual([b.version(n, s) for n in ("iroh", "hickory-resolver") for s in ("old", "new")], ["1.3.0", "1.7.0", "0.26.3", "0.26.3"])
         self.assertTrue(b.key("iroh", "new")[2].endswith(":recipe=" + b.NEW_RECIPE))
         for side in ("old", "new"):
             with self.subTest(side=side):

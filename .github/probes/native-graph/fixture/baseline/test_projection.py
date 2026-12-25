@@ -108,10 +108,10 @@ class PreparedNoqProjectionTests(unittest.TestCase):
             for name in ("target/backend", ".github/scripts/backend"):
                 shutil.copytree(ROOT / name, root / name)
             prepared = root / graph.GENERATED_PATHS["noq"]
-            declaration = {"name": "noq", "rename": None, "req": "=1.3.0", "kind": "dev",
+            declaration = {"name": "noq", "rename": None, "req": "=1.7.0", "kind": "dev",
                            "source": graph.REGISTRY, "target": None, "features": ["rustls"],
                            "uses_default_features": False}
-            target = {"id": "runtime", "name": "noq", "version": "1.3.0",
+            target = {"id": "runtime", "name": "noq", "version": "1.7.0",
                       "source": None, "manifest_path": str(prepared / "Cargo.toml")}
             owner = {"id": "sdk", "name": "shaar", "version": "0.1.0", "source": None,
                      "manifest_path": str(sdk_manifest), "dependencies": [declaration]}
@@ -120,19 +120,19 @@ class PreparedNoqProjectionTests(unittest.TestCase):
                        "resolve": {"nodes": [{"id": "sdk", "deps": [edge]}, {"id": "runtime", "deps": []}]}}
             receipt = root / "target/backend/provenance.json"
             if mutation == "version":
-                target["version"] = declaration["req"] = "1.3.1"
+                target["version"] = declaration["req"] = "1.7.1"
             elif mutation == "registry_target":
                 target["source"] = graph.REGISTRY
             elif mutation == "feature":
                 declaration["features"] = ["rustls", "std"]
             elif mutation == "patch":
                 text = manifest.read_text()
-                old = 'noq = { path = "target/backend/noq/noq-1.3.0" }'
+                old = 'noq = { path = "target/backend/noq/noq-1.7.0" }'
                 self.assertIn(old, text)
-                manifest.write_text(text.replace(old, old.replace("noq-1.3.0", "other-1.3.0"), 1))
+                manifest.write_text(text.replace(old, old.replace("noq-1.7.0", "other-1.7.0"), 1))
             elif mutation == "unpatched_registry":
                 text = manifest.read_text()
-                old = 'noq = { path = "target/backend/noq/noq-1.3.0" }\n'
+                old = 'noq = { path = "target/backend/noq/noq-1.7.0" }\n'
                 self.assertIn(old, text)
                 manifest.write_text(text.replace(old, "", 1))
                 target["source"] = graph.REGISTRY
@@ -161,7 +161,7 @@ class PreparedNoqProjectionTests(unittest.TestCase):
     def test_exact_patched_noq_edge_has_backend_source_provenance(self):
         proof = self.check_case()
         self.assertEqual(proof["archive_sha256"],
-                         "b78be567e796cfa74bb9bdc4117790af2d505eb887019cf8803244353eb09d89")
+                         "89e91d0e85b20fd0d66cada5764e57c072812060005b731d4aa9513a11027753")
         self.assertEqual(proof["alias"], "noq")
         self.assertEqual(proof["target_conditions"], [""])
         self.assertTrue(proof["prepared_manifest_sha256"])

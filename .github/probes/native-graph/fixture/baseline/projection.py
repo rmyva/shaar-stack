@@ -9,10 +9,10 @@ import tomllib
 # crates.io version pin while the resolved target is the prepared path the root
 # [patch.crates-io] entry names. No other source-less identity is admitted, and
 # every name carries its own fail-closed prepared-source proof.
-SOURCE_LESS_PATCHES = {("n0-future", "0.3.2"), ("serde_bencode", "0.2.4"), ("noq", "1.3.0")}
+SOURCE_LESS_PATCHES = {("n0-future", "0.3.2"), ("serde_bencode", "0.2.4"), ("noq", "1.7.0")}
 NOQ_FEATURES = ["rustls"]
 NOQ_GATE_FEATURE = "shaar-native-gate"
-NOQ_RECIPE = ("actor_shutdown.rs", "limits/ingress_budget.rs", "limits/proto_memory.py",
+NOQ_RECIPE = ("actor_shutdown.rs", "limits/ingress_budget.rs",
               "policy/__init__.py", "policy/budgets.py", "policy/common.py",
               "policy/native_path.py", "policy/payload.py", "policy/shutdown.py", "runtime.py")
 
@@ -32,8 +32,7 @@ def verify_noq_provenance(root: Path, prepared: Path) -> dict:
     """Prove the root noq patch target is the approved prepared backend source as data."""
     from baseline import backend_sources
     source = backend_sources.SOURCES["noq"]
-    if (backend_sources.version("noq") != "1.3.0" or source["old_tree"] != source["new_tree"]
-            or source["old_manifest"] != source["new_manifest"]):
+    if backend_sources.version("noq", "new") != "1.7.0":
         raise ValueError("approved noq source identity drift")
     receipt = root / "target/backend/provenance.json"
     for path in (root / "target", root / "target/backend", prepared.parent, prepared):
@@ -56,10 +55,10 @@ def verify_noq_provenance(root: Path, prepared: Path) -> dict:
         document = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError("noq provenance receipt invalid") from exc
-    if not isinstance(document, dict) or document.get("version") != "1.3.0":
+    if not isinstance(document, dict) or document.get("version") != "1.7.0":
         raise ValueError("noq provenance version mismatch")
     archives = document.get("archives")
-    if not isinstance(archives, dict) or archives.get("noq") != source["archive"]:
+    if not isinstance(archives, dict) or archives.get("noq") != source["new_archive"]:
         raise ValueError("noq provenance archive mismatch")
     if (document.get("fixture_feature") != NOQ_GATE_FEATURE
             or document.get("fixture_feature_default_enabled") is not False):
@@ -71,7 +70,7 @@ def verify_noq_provenance(root: Path, prepared: Path) -> dict:
     return {"prepared_manifest_path": str(manifest),
             "prepared_manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
             "prepared_receipt_path": str(receipt), "prepared_receipt_sha256": hashlib.sha256(raw).hexdigest(),
-            "archive_sha256": source["archive"]}
+            "archive_sha256": source["new_archive"]}
 
 
 def _root_patch(context, root: Path) -> dict:

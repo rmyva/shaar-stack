@@ -10,29 +10,33 @@ platform build leaf; its digests are read from the proofs of full CI run
 43672795289 and keep their own version and recipe digests.
 """
 OLD_RECIPE = "331d95d85eb52c0f6262e755a89e00f85fd4dc0f53c0b88938a7588b1e6b73a3"
-NEW_RECIPE = "a110b06163380f03671af0a4b5bfa9dda7123f23110028523fa101fd28e7836e"
-DEFAULT_VERSION = "1.3.0"
+NEW_RECIPE = "PENDING_FILE_backend_recipe"
+# The control stays on the old release; the candidate carries the new one.
+DEFAULT_VERSIONS = {"old": "1.3.0", "new": "1.7.0"}
 SOURCES = {
     "iroh": {
-        "archive": "885787b892b5e2507c701f132ecbd45d2bad4bbb75157a19427087c16dadb833",
+        "old_archive": "885787b892b5e2507c701f132ecbd45d2bad4bbb75157a19427087c16dadb833",
+        "new_archive": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
         "old_tree": "c8182c55a66810eed855e52543edb1d0691e6b4e2393d3025588c2da67615be6",
-        "new_tree": "d0c57c59c14d2d5a1985e6d5e2c4cae3ebdc9452ca810b27c2c72984c74413f8",
+        "new_tree": "PENDING_TREE_iroh",
         "old_manifest": "d9d5c5df6b0ee9358e9310f0d941cc58fb2bd03d9368c9c0215fff8011e831d1",
-        "new_manifest": "a0af76b5b80c9ad91d57aaa3211809c379106eac14c53bcbc29f6cbceaab42bf",
+        "new_manifest": "PENDING_MANIFEST_iroh",
     },
     "noq": {
-        "archive": "b78be567e796cfa74bb9bdc4117790af2d505eb887019cf8803244353eb09d89",
+        "old_archive": "b78be567e796cfa74bb9bdc4117790af2d505eb887019cf8803244353eb09d89",
+        "new_archive": "89e91d0e85b20fd0d66cada5764e57c072812060005b731d4aa9513a11027753",
         "old_tree": "ea2455871fb6dda13c1d03218beea5f825105f467d753063f875635bf252afaf",
-        "new_tree": "ea2455871fb6dda13c1d03218beea5f825105f467d753063f875635bf252afaf",
+        "new_tree": "PENDING_TREE_noq",
         "old_manifest": "a49ba8ddcd1c5ad6d90a4d197f88fe97e831c0e40f50386f7a1eca51556b4975",
-        "new_manifest": "a49ba8ddcd1c5ad6d90a4d197f88fe97e831c0e40f50386f7a1eca51556b4975",
+        "new_manifest": "PENDING_MANIFEST_noq",
     },
     "noq-proto": {
-        "archive": "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f",
+        "old_archive": "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f",
+        "new_archive": "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
         "old_tree": "0e7da31c77c716cd0a40386650d2fd8ba4fb86191fc00626e00d961bfebd263f",
-        "new_tree": "61abdabd4c2494bdda243770c363671d2125d310111d51f3c1370f64a3e2ccaf",
+        "new_tree": "PENDING_TREE_noq-proto",
         "old_manifest": "eb3d46d3486b825d9671b410de97613da59ef6c98365c89d83363e5569307dcb",
-        "new_manifest": "eb3d46d3486b825d9671b410de97613da59ef6c98365c89d83363e5569307dcb",
+        "new_manifest": "PENDING_MANIFEST_noq-proto",
     },
     "hickory-resolver": {
         "version": "0.26.3",
@@ -111,8 +115,12 @@ def serde_inputs(parsed, unitsets):
     return dict(parsed, candidate=tuple(fields)), dict(unitsets, candidate=units)
 
 
-def version(name):
-    return SOURCES[name].get("version", DEFAULT_VERSION)
+def version(name, side):
+    return SOURCES[name].get("version", DEFAULT_VERSIONS[side])
+
+
+def archive(name, side):
+    return SOURCES[name].get(side + "_archive", SOURCES[name].get("archive"))
 
 
 def recipe(name, side):
@@ -121,7 +129,7 @@ def recipe(name, side):
 
 def key(name, side):
     source = SOURCES[name]
-    return (name, version(name), f"path:prepared:{name}@{version(name)}:archive={source['archive']}:"
+    return (name, version(name, side), f"path:prepared:{name}@{version(name, side)}:archive={archive(name, side)}:"
             f"tree={source[side + '_tree']}:recipe={recipe(name, side)}")
 
 
@@ -140,8 +148,8 @@ def backend_mapping(control, candidate, control_bindings, candidate_bindings):
         for bindings, side in ((control_bindings, "old"), (candidate_bindings, "new")):
             matches = [b for b in bindings.values() if b.get("package") == name]
             expected = {
-                "identity": "prepared", "package": name, "version": version(name),
-                "archive_sha256": source["archive"], "tree_sha256": source[side + "_tree"],
+                "identity": "prepared", "package": name, "version": version(name, side),
+                "archive_sha256": archive(name, side), "tree_sha256": source[side + "_tree"],
                 "manifest_sha256": source[side + "_manifest"],
                 "recipe_sha256": recipe(name, side),
             }

@@ -80,16 +80,16 @@ GENERATED_PATHS = {
     "iroh-mainline-address-lookup": "target/native-graph/adapter/iroh-mainline-address-lookup",
     "n0-mainline": "target/native-graph/n0-mainline-0.7.0",
     "serde_bencode": "target/native-graph/serde_bencode-0.2.4",
-    "iroh-dns": "target/native-graph/iroh-dns-1.3.0",
+    "iroh-dns": "target/native-graph/iroh-dns-1.7.0",
     "n0-future": "target/native-graph/n0-future-0.3.2",
     "multibase": "target/native-graph/multibase-0.9.3",
-    "noq": "target/backend/noq/noq-1.3.0",
+    "noq": "target/backend/noq/noq-1.7.0",
 }
 ALLOWED_ADDITIONS = {
     ("iroh-mainline-address-lookup", "0.6.1", "path"),
     ("n0-mainline", "0.7.0", "path"),
     ("serde_bencode", "0.2.4", "path"),
-    ("iroh-dns", "1.3.0", "path"),
+    ("iroh-dns", "1.7.0", "path"),
     ("n0-future", "0.3.2", "path"),
 }
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
@@ -109,9 +109,9 @@ REVIEWED_TRANSITIVES = {
     },
 }
 REQUIRED_NORMAL = {"iroh-mainline-address-lookup": "0.6.1", "n0-mainline": "0.7.0",
-                   "serde_bencode": "0.2.4", "iroh-dns": "1.3.0", "tokio": "1.54.1",
-                   "serde": "1.0.230", "noq-udp": "1.3.0", "iroh": "1.3.0",
-                   "iroh-base": "1.3.0", "noq": "1.3.0", "noq-proto": "1.3.0", "n0-future": "0.3.2",
+                   "serde_bencode": "0.2.4", "iroh-dns": "1.7.0", "tokio": "1.54.1",
+                   "serde": "1.0.230", "noq-udp": "1.7.0", "iroh": "1.7.0",
+                   "iroh-base": "1.7.0", "noq": "1.7.0", "noq-proto": "1.7.0", "n0-future": "0.3.2",
                    "multibase": "0.9.3", "rustls": "0.23.46", "aws-lc-rs": "1.18.2",
                    "aws-lc-sys": "0.46.0"}
 
@@ -277,8 +277,8 @@ def audit_lock_delta(before_bytes: bytes, after_bytes: bytes) -> dict[str, list[
     after = lock_packages(tomllib.loads(after_bytes.decode("utf-8")))
     removed = set(before) - set(after)
     added = set(after) - set(before)
-    dns_old = ("iroh-dns", "1.3.0", REGISTRY)
-    dns_new = ("iroh-dns", "1.3.0", "path")
+    dns_old = ("iroh-dns", "1.7.0", REGISTRY)
+    dns_new = ("iroh-dns", "1.7.0", "path")
     shaar_key = ("shaar", "0.1.0", "path")
     shaar_changed = shaar_key in before and shaar_key in after and before[shaar_key] != after[shaar_key]
     n0_old = ("n0-future", "0.3.2", REGISTRY)
@@ -618,7 +618,7 @@ def audit_normal_metadata(metadata: dict, generated_root: Path, *, normal_consum
     if not {"iroh-base", "iroh-dns", "n0-mainline"} <= adapter_deps or by_name["iroh-base"][0]["id"] not in adapter_dependency_ids:
         raise ValueError("adapter normal graph lacks required direct normal dependencies")
     for name in ("iroh", "iroh-base", "noq", "noq-proto", "noq-udp", "libp2p"):
-        required_version = {"libp2p": "0.57.1"}.get(name, "1.3.0")
+        required_version = {"libp2p": "0.57.1"}.get(name, "1.7.0")
         candidates = by_name.get(name, [])
         if name == "libp2p" and not candidates:
             continue

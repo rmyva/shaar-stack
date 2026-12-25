@@ -150,7 +150,7 @@ pub async fn build_endpoint(
         builder = builder.address_lookup(address_lookup);
     }
     if let Some((dir, prefix)) = config.qlog {
-        // Public qlog injection (iroh v1.3.0, endpoint/quic.rs, feature
+        // Public qlog injection (iroh v1.7.0, endpoint/quic.rs, feature
         // "qlog"): `QuicTransportConfig::builder().qlog_from_path(dir, prefix)`.
         builder = builder.transport_config(
             QuicTransportConfig::builder()

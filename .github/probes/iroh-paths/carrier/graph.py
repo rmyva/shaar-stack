@@ -11,8 +11,8 @@ import tomllib
 ROOTS = {"shaar", "shaar-p2p", "iroh", "noq", "noq-proto", "libp2p", "libp2p-relay", "tokio"}
 PATCHED = {"iroh", "noq", "noq-proto"}
 # Registry identities the product replaces with its reviewed prepared path packages.
-PATH_PREPARED = {("iroh-dns", "1.3.0"), ("n0-future", "0.3.2"), ("simple-dns", "0.12.0")}
-PROBE_LOCK_SHA = "ce12a981e3837201646f64c6b8e3c93ed257d1d5f361b3c1406a1410d095e599"
+PATH_PREPARED = {("iroh-dns", "1.7.0"), ("n0-future", "0.3.2"), ("simple-dns", "0.13.1")}
+PROBE_LOCK_SHA = "PENDING_FILE_.github/probes/iroh-paths/Cargo.lock"
 OBSERVATION_ROOTS = {
     ("n0-qlog", "0.2.0", "registry+https://github.com/rust-lang/crates.io-index"),
     ("serde_json", "1.0.157", "registry+https://github.com/rust-lang/crates.io-index"),
@@ -97,13 +97,13 @@ def derive_lock(product_text, reviewed_text):
     expanded = set()
     overrides = {}
     for name in PATCHED:
-        keys = [key for key in product if key[:2] == (name, "1.3.0") and key[2] is None]
+        keys = [key for key in product if key[:2] == (name, "1.7.0") and key[2] is None]
         if len(keys) != 1:
             raise ValueError("prepared product path identity missing: " + name)
         overrides[name] = keys[0]
 
     def include(key):
-        if key[0] in overrides and key[1] == "1.3.0":
+        if key[0] in overrides and key[1] == "1.7.0":
             return overrides[key[0]]
         if key in selected:
             if key in observation and key not in expanded:
@@ -126,7 +126,7 @@ def derive_lock(product_text, reviewed_text):
         return key
 
     for name, key in overrides.items():
-        candidates = [entry for entry in reviewed if entry[:2] == (name, "1.3.0")]
+        candidates = [entry for entry in reviewed if entry[:2] == (name, "1.7.0")]
         if len(candidates) != 1:
             raise ValueError("reviewed observability package missing")
         package = reviewed[candidates[0]][0]

@@ -36,15 +36,15 @@ def entry(name, version, dependencies=(), checksum=None):
 def locks():
     product = "version = 4\n\n" + ''.join([
         entry("shaar", "0.1.0", ("iroh",)),
-        entry("iroh", "1.3.0", ("noq", "core")),
-        entry("noq", "1.3.0", ("noq-proto",)),
-        entry("noq-proto", "1.3.0", ("core",)),
+        entry("iroh", "1.7.0", ("noq", "core")),
+        entry("noq", "1.7.0", ("noq-proto",)),
+        entry("noq-proto", "1.7.0", ("core",)),
         entry("core", "1.0.0", checksum="a" * 64),
     ])
     reviewed = "version = 4\n\n" + ''.join([
-        entry("iroh", "1.3.0", ("noq", "core", "n0-qlog"), "b" * 64),
-        entry("noq", "1.3.0", ("noq-proto",), "c" * 64),
-        entry("noq-proto", "1.3.0", ("core", "n0-qlog"), "d" * 64),
+        entry("iroh", "1.7.0", ("noq", "core", "n0-qlog"), "b" * 64),
+        entry("noq", "1.7.0", ("noq-proto",), "c" * 64),
+        entry("noq-proto", "1.7.0", ("core", "n0-qlog"), "d" * 64),
         entry("core", "1.0.0", checksum="a" * 64),
         entry("n0-qlog", "0.2.0", ("serde_json", "serde_with"), "e" * 64),
         entry("serde_json", "1.0.157", ("core",), "f" * 64),
@@ -75,7 +75,7 @@ class FrameContracts(unittest.TestCase):
                          {"n0-qlog", "serde_json", "serde_with", "darling", "darling_core", "darling_macro", "ident_case", "strsim"})
         for name in graph.PATCHED:
             selected = [key for key in after if key[0] == name]
-            self.assertEqual(selected, [(name, "1.3.0", None)])
+            self.assertEqual(selected, [(name, "1.7.0", None)])
         self.assertTrue(receipt["existing_versions_and_checksums_preserved"])
         self.assertEqual(tomllib.loads(derived)["version"], 4)
 
@@ -165,7 +165,7 @@ class FrameContracts(unittest.TestCase):
                 graph.validate_derived_lock(product, reviewed, mutated)
         reviewed_blocks = reviewed.split("[[package]]")
         for index, block in enumerate(reviewed_blocks):
-            if 'name = "iroh"' in block and 'version = "1.3.0"' in block:
+            if 'name = "iroh"' in block and 'version = "1.7.0"' in block:
                 reviewed_blocks[index] = block.replace('"n0-qlog",', '"n0-qlog",\n "unrelated",', 1)
                 break
         self.assertTrue(any('"unrelated"' in block for block in reviewed_blocks))
@@ -182,9 +182,9 @@ class FrameContracts(unittest.TestCase):
     def prepared_locks(self, name, version):
         product = "version = 4\n\n" + ''.join([
             entry("shaar", "0.1.0", ("iroh",)),
-            entry("iroh", "1.3.0", ("noq", "core", name)),
-            entry("noq", "1.3.0", ("noq-proto",)),
-            entry("noq-proto", "1.3.0", ("core",)),
+            entry("iroh", "1.7.0", ("noq", "core", name)),
+            entry("noq", "1.7.0", ("noq-proto",)),
+            entry("noq-proto", "1.7.0", ("core",)),
             entry("core", "1.0.0", checksum="a" * 64),
             entry(name, version),
         ])
@@ -265,7 +265,7 @@ class FrameContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="frame-lf-contract-", dir=target) as temporary:
             root = Path(temporary)
             (root / "src/connection").mkdir(parents=True)
-            (root / "Cargo.toml").write_bytes(b'[package]\nname = "noq-proto"\nversion = "1.3.0"\n')
+            (root / "Cargo.toml").write_bytes(b'[package]\nname = "noq-proto"\nversion = "1.7.0"\n')
             files = {"src/connection/packet_builder.rs": constants["call"],
                      "src/connection/qlog.rs": constants["before"]}
             for name, anchor in files.items():

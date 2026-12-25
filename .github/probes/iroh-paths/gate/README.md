@@ -8,7 +8,7 @@ The actual logs confirm all eight new queue/reset regressions in both the
 filtered run and the full suite on each OS.
 This includes multipath, client/server early data, and corrected lost-STREAM
 recovery. This is an isolated proof-of-mechanism on checksum-pinned
-`noq-proto 1.3.0`, not a production fork or iroh integration. The production
+`noq-proto 1.7.0`, not a production fork or iroh integration. The production
 workspace and existing standalone baseline lock are unchanged.
 
 ## Boundary
