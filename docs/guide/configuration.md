@@ -157,6 +157,8 @@ bound. When BOTH stages leave no usable endpoint (and there is no warm node), st
 (`verified bootstrap DNS: <class>`; `system bootstrap DNS: <class>`). In the explicit `system`
 mode startup fails with ``no bootstrap host of `network.mainline.bootstrap` could be resolved``
 when no usable endpoint remains and there is no warm node.
+The command-line Client and Server do not exit on such a failure: they wait and start again
+(see *Start without internet* in [operations.md](operations.md)); a library caller receives the error.
 
 The configuration parser provides no default relay, bootstrap node or Yggdrasil peer and
 contacts nothing. Files written by `init` (SDK: `identity::provision_with` with

@@ -148,7 +148,11 @@ async fn run_configured(
         // pending rollback in `Starting`, so the production error caller
         // still drives `role.shutdown()` instead of dropping the role into
         // the runtime-exit drop path.
-        let started = start_until_shutdown(role.start(), &mut shutdown).await;
+        // Without internet the start itself is repeated too, unless the caller wants the exit.
+        let start = shaar::startup::start_repeating(&mut role, !exit_without_path, |line| {
+            eprintln!("{line}");
+        });
+        let started = start_until_shutdown(start, &mut shutdown).await;
         let mut primary: Option<shaar::startup::StartupError> = match started {
             Some(Ok(())) => {
                 // Announce the bound listener while the run loop serves.
