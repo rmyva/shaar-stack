@@ -335,8 +335,10 @@ Windows step that died without output. A full run now takes 44 minutes, and two 
     what changes the direct path, the lookup or the order of the start goes to the phone train, everything else to
     a train that is merged on a green full run alone. Nothing is stacked on the phone train. A lane with a measured
     gate is the last one of its train, so that it leaves by itself.
-23. **A train goes to CI the moment its lint is green.** It waits for no other merge and for no other train; the
-    fork runs two at once. A later merge of `main` brings a new run, which costs less than an hour of waiting.
+23. **A train goes to CI the moment its lint is green.** It waits for no other merge. A later merge
+    of `main` brings a new run, which costs less than an hour of waiting. The fork has machines for about eight
+    jobs at once, less than one full run asks for, so a train that can be merged goes first and a train that
+    waits for the phone gives way (on 2026-12-25 two runs side by side held each other up).
 24. **A manifest line of a dependency or a feature is a lane of its own**, with its own run before it joins a
     train: the graph proof and the notices pin the set of the product build, and reading cannot predict them.
 25. **Before the first run, the checks that read the changed files are listed** (scratch `guards_of.py`; its first version was a shell script that found nothing, item 19 above): tests
