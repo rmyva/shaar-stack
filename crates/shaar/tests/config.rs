@@ -24,7 +24,7 @@ const RFC8032_PUB2: [u8; 32] = [
 ];
 // Canonical INVALID Edwards compressed point: y = 2, sign bit 0. y = 2 is
 // a quadratic non-residue mod p, so no curve point has this compressed
-// form; the real upstream parser (iroh-base 1.3.0 `PublicKey::from_str`
+// form; the real upstream parser (iroh-base 1.7.0 `PublicKey::from_str`
 // → `VerifyingKey::from_bytes` decompression) must reject it.
 const INVALID_POINT_HEX: &str = "0200000000000000000000000000000000000000000000000000000000000000";
 

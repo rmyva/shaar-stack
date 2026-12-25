@@ -494,7 +494,7 @@ permission. Batches validate slice lengths and the platform BATCH_SIZE; GSO spli
 is not supported. Close revokes queue admission and address bindings synchronously;
 it is not an asynchronous I/O join promise.
 
-A direct edge to existing iroh-base 1.3.0 is needed for the public CustomAddr API;
+A direct edge to existing iroh-base 1.7.0 is needed for the public CustomAddr API;
 only that workspace dependency edge is added to the lock, with all package
 identities, versions, sources and checksums preserved. Authored units cover namespace
 and epoch invalidation, counter exhaustion, state poison, bounded multi-waiter wakeup

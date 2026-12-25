@@ -32,12 +32,12 @@ The authoritative URLs are the `curl` lines of [`action.yml`](../../.github/acti
 | `n0-mainline-0.7.0.crate` | `https://static.crates.io/crates/n0-mainline/n0-mainline-0.7.0.crate` |
 | `n0-future-0.3.2.crate` | `https://static.crates.io/crates/n0-future/n0-future-0.3.2.crate` |
 | `serde_bencode-0.2.4.crate` | `https://static.crates.io/crates/serde_bencode/serde_bencode-0.2.4.crate` |
-| `iroh-dns-1.3.0.crate` | `https://static.crates.io/crates/iroh-dns/iroh-dns-1.3.0.crate` |
+| `iroh-dns-1.7.0.crate` | `https://static.crates.io/crates/iroh-dns/iroh-dns-1.7.0.crate` |
 | `multibase-0.9.3.crate` | `https://static.crates.io/crates/multibase/multibase-0.9.3.crate` |
-| `noq-proto-1.3.0.crate` | `https://static.crates.io/crates/noq-proto/noq-proto-1.3.0.crate` |
-| `iroh-1.3.0.crate` | `https://static.crates.io/crates/iroh/iroh-1.3.0.crate` |
-| `noq-1.3.0.crate` | `https://static.crates.io/crates/noq/noq-1.3.0.crate` |
-| `simple-dns-0.12.0.crate` | `https://static.crates.io/crates/simple-dns/simple-dns-0.12.0.crate` |
+| `noq-proto-1.7.0.crate` | `https://static.crates.io/crates/noq-proto/noq-proto-1.7.0.crate` |
+| `iroh-1.7.0.crate` | `https://static.crates.io/crates/iroh/iroh-1.7.0.crate` |
+| `noq-1.7.0.crate` | `https://static.crates.io/crates/noq/noq-1.7.0.crate` |
+| `simple-dns-0.13.1.crate` | `https://static.crates.io/crates/simple-dns/simple-dns-0.13.1.crate` |
 | `libp2p-relay-0.22.0.crate` | `https://static.crates.io/crates/libp2p-relay/libp2p-relay-0.22.0.crate` |
 | `libp2p-swarm-0.48.0.crate` | `https://static.crates.io/crates/libp2p-swarm/libp2p-swarm-0.48.0.crate` |
 | `libp2p-dns-0.45.0.crate` | `https://static.crates.io/crates/libp2p-dns/libp2p-dns-0.45.0.crate` |

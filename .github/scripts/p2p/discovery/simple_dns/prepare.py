@@ -12,9 +12,9 @@ import re
 import tarfile
 import tomllib
 
-ARCHIVE_SHA256 = "2b6f884fa9a8d48101774bfbd3aeb81e968dd22cffd19a372da69f183db22c1a"
-PACKAGE = "simple-dns-0.12.0"
-VERSION = "0.12.0"
+ARCHIVE_SHA256 = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7"
+PACKAGE = "simple-dns-0.13.1"
+VERSION = "0.13.1"
 MAX_ARCHIVE = 2 * 1024 * 1024
 MAX_ENTRIES = 128
 MAX_MEMBER = 2 * 1024 * 1024

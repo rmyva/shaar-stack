@@ -20,8 +20,8 @@ class SimpleDnsGraphChecks(unittest.TestCase):
         self.roots = {name: Path(name).resolve() for name in (
             "libp2p-relay", "libp2p-swarm", "libp2p-kad", "libp2p-dns", "hickory-resolver")}
         self.roots["simple-dns"] = (Path(__file__).resolve().parents[5] /
-            "target/p2p/simple-dns/simple-dns-0.12.0")
-        self.old = {"package": [{"name": "simple-dns", "version": "0.12.0",
+            "target/p2p/simple-dns/simple-dns-0.13.1")
+        self.old = {"package": [{"name": "simple-dns", "version": "0.13.1",
                                   "source": "registry+https://github.com/rust-lang/crates.io-index",
                                   "checksum": prepare.ARCHIVE_SHA256}]}
         self.new = {"package": [{"name": name, "version": version,

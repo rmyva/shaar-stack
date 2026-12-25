@@ -147,8 +147,11 @@ type ConnectFuture =
 /// test builds) and private LAN are both probed. Probe futures are created
 /// eagerly for every gated-in candidate, so both allowed addresses are
 /// recorded even though only the loopback connect ever completes.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn client_probes_skip_link_local_but_keep_loopback_and_private_lan_under_test_gate() {
+    // iroh takes its clock from tokio: handshake on the running clock, pause after it.
+    let session = Arc::new(Mutex::new(Some(direct_session().await)));
+    tokio::time::pause();
     let (a_tx, b_rx) = mpsc::channel(8);
     let (b_tx, a_rx) = mpsc::channel(8);
     let mut client_link = FakeLink { tx: a_tx, rx: a_rx };
@@ -185,7 +188,6 @@ async fn client_probes_skip_link_local_but_keep_loopback_and_private_lan_under_t
     let private = v4([10, 0, 0, 1], 4433);
     let silent = [private];
     let calls_for_seam = Arc::clone(&calls);
-    let session = Arc::new(Mutex::new(Some(direct_session().await)));
     let connect = move |address: SocketAddr| {
         calls_for_seam.lock().expect("calls lock").push(address);
         if silent.contains(&address) {

@@ -381,8 +381,11 @@ fn empty_seam() -> impl Fn(SocketAddr) -> ConnectFuture {
 
 const ATTEMPT_BOUND: Duration = EXCHANGE_BUDGET.saturating_add(PROBE_WINDOW);
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn both_sides_probe_within_the_bound() {
+    // iroh takes its clock from tokio: handshake on the running clock, pause after it.
+    let session = Arc::new(Mutex::new(Some(direct_session().await)));
+    tokio::time::pause();
     let (mut client_link, peer_link) = link_pair();
     let epoch = 5;
     let client_candidates = vec![v4([10, 0, 0, 1], 7777)];
@@ -421,7 +424,6 @@ async fn both_sides_probe_within_the_bound() {
             .push(("server_probe", started.elapsed().as_millis()));
     });
 
-    let session = Arc::new(Mutex::new(Some(direct_session().await)));
     let calls = Arc::new(Mutex::new(Vec::new()));
     let successes = Arc::new(Mutex::new(Vec::new()));
     let result = client_attempt(
@@ -452,8 +454,11 @@ async fn both_sides_probe_within_the_bound() {
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn burst_stops_on_first_success() {
+    // iroh takes its clock from tokio: handshake on the running clock, pause after it.
+    let session = Arc::new(Mutex::new(Some(direct_session().await)));
+    tokio::time::pause();
     let (mut client_link, peer_link) = link_pair();
     let first = v4([10, 0, 0, 2], 1);
     let second = v4([10, 0, 0, 3], 1);
@@ -474,7 +479,6 @@ async fn burst_stops_on_first_success() {
             .expect("answer sent");
     });
 
-    let session = Arc::new(Mutex::new(Some(direct_session().await)));
     let calls = Arc::new(Mutex::new(Vec::new()));
     let successes = Arc::new(Mutex::new(Vec::new()));
     let result = client_attempt(
@@ -566,8 +570,11 @@ async fn link_closed_returns_immediately() {
     assert_eq!(started.elapsed(), Duration::ZERO, "no wait at all");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn malformed_datagram_is_discarded_and_attempt_succeeds() {
+    // iroh takes its clock from tokio: handshake on the running clock, pause after it.
+    let session = Arc::new(Mutex::new(Some(direct_session().await)));
+    tokio::time::pause();
     let (mut client_link, peer_link) = link_pair();
     let server = tokio::spawn(async move {
         let mut peer_link = peer_link;
@@ -586,7 +593,6 @@ async fn malformed_datagram_is_discarded_and_attempt_succeeds() {
             .await
             .expect("answer sent");
     });
-    let session = Arc::new(Mutex::new(Some(direct_session().await)));
     let calls = Arc::new(Mutex::new(Vec::new()));
     let successes = Arc::new(Mutex::new(Vec::new()));
     let result = client_attempt(

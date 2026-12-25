@@ -27,15 +27,17 @@ required-features = ["peer-probe"]
 
 [dependencies]
 futures = "=0.3.34"
-iroh = { version = "=1.3.0", default-features = false, features = ["tls-ring", "unstable-custom-transports"] }
+# QUIC 1.7 (2026-12-25): iroh, iroh-base, iroh-dns 1.7.0 (published 2026-12-10), noq 1.7.0 (2026-12-09) and simple-dns
+# 0.13.1 (2026-11-16; iroh-dns and n0-dns-resolver require 0.13), all past the 7-day quarantine.
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring", "unstable-custom-transports"] }
 shaar-ygg = { path = "../shaar-ygg" }
 shaar-p2p = { path = "../shaar-p2p" }
 ktav = "=0.9.0"
-iroh-base = { version = "=1.3.0", default-features = false, features = ["key"] }
-iroh-dns = "=1.3.0"
+iroh-base = { version = "=1.7.0", default-features = false, features = ["key"] }
+iroh-dns = "=1.7.0"
 iroh-mainline-address-lookup = { version = "=0.6.1", path = "../../target/native-graph/adapter/iroh-mainline-address-lookup" }
 n0-mainline = "=0.7.0"
-simple-dns = "=0.12.0"
+simple-dns = "=0.13.1"
 serde = { version = "=1.0.230", features = ["derive"] }
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "rt", "sync", "time", "net", "macros"] }
 zeroize = "=1.9.1"
@@ -65,8 +67,8 @@ url = "=2.5.9"
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 
 # The home router of this machine, whose mapping port the port mapping asks (leaf PORT-1). Already-locked
-# edge: no new package or version (netwatch 0.19.3 was a dev dependency of this package; iroh uses it).
-netwatch = "=0.19.3"
+# edge: iroh uses it. netwatch 0.20.3 (published 2026-12-01) is the version iroh 1.7.0 requires.
+netwatch = "=0.20.3"
 
 # The mirror of the signed record to public pkarr relays (leaf PKARR-1): one HTTPS `PUT` per relay. Already-locked edges, no
 # new package or version (reqwest 0.13.5 and rustls 0.23.46 come with iroh, webpki-roots 1.0.10 with iroh-relay). The
@@ -96,7 +98,7 @@ shaar-platform = { path = "../shaar-platform" }
 [dev-dependencies]
 # Signaling tests drive the relay search, which products build without.
 shaar-p2p = { path = "../shaar-p2p", features = ["relay-search"] }
-iroh = { version = "=1.3.0", default-features = false, features = ["tls-ring", "unstable-custom-transports", "shaar-native-gate"] }
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring", "unstable-custom-transports", "shaar-native-gate"] }
 serde_bencode = "=0.2.4"
 tracing-subscriber = { version = "=0.3.20", default-features = false, features = ["fmt", "registry"] }
 libp2p = { version = "=0.57.1", default-features = false, features = ["ed25519", "tokio", "tcp", "noise", "yamux", "relay"] }
@@ -107,6 +109,6 @@ rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "
 # PQ-S1 handshake metadata oracle (noq is iroh's pinned QUIC backend): the `rustls`
 # feature exposes `noq::crypto::rustls::HandshakeData` for the negotiated-group
 # assertion. Default features stay off (already-locked edge, no new version).
-noq = { version = "=1.3.0", default-features = false, features = ["rustls"] }
+noq = { version = "=1.7.0", default-features = false, features = ["rustls"] }
 # Multi-thread execution and deterministic test coordination only.
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "process", "test-util"] }

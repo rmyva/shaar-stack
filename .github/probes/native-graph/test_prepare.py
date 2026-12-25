@@ -299,7 +299,7 @@ class PatchedProjectionTests(unittest.TestCase):
                            "recipe_files": recipe, "original_files": prepare.hashes(original_files),
                            "prepared_files": prepare.hashes(prepared_files), "changed_files": ["Cargo.toml"]}
                 (root / "target/native-graph/n0-future-0.3.2.provenance.json").write_text(json.dumps(receipt), encoding="utf-8")
-                iroh = {"id": "iroh", "name": "iroh", "version": "1.3.0", "source": graph.REGISTRY,
+                iroh = {"id": "iroh", "name": "iroh", "version": "1.7.0", "source": graph.REGISTRY,
                         "manifest_path": str(root / "iroh/Cargo.toml"),
                         "dependencies": [{"name": "n0-future", "rename": None, "req": "^0.3.2",
                                           "kind": None, "target": None, "features": [], "optional": False,
@@ -380,7 +380,7 @@ class PatchedProjectionTests(unittest.TestCase):
                 product_lock = (
                     b'version = 4\n[[package]]\nname="shaar"\nversion="0.1.0"\n'
                     b'dependencies=["iroh", "n0-future"]\n\n[[package]]\nname="iroh"\n'
-                    b'version="1.3.0"\nsource="registry+https://github.com/rust-lang/crates.io-index"\n'
+                    b'version="1.7.0"\nsource="registry+https://github.com/rust-lang/crates.io-index"\n'
                     b'dependencies=["n0-future"]\n\n[[package]]\nname="n0-future"\n'
                     b'version="0.3.2"\ndependencies=[]\n'
                 )
@@ -572,7 +572,7 @@ class PreparationTests(unittest.TestCase):
             self.assertEqual(future_receipt["changed_files"], ["Cargo.toml"])
             self.assertEqual(future_receipt["archive_sha256"], hashlib.sha256(archives["future"].read_bytes()).hexdigest())
             self.assertEqual(future_receipt["recipe_files"], {".github/probes/native-graph/prepare.py": hashlib.sha256(Path(prepare.__file__).read_bytes()).hexdigest()})
-            for tree in ("adapter", "n0-mainline-0.7.0", "serde_bencode-0.2.4", "iroh-dns-1.3.0", "n0-future-0.3.2", "multibase-0.9.3"):
+            for tree in ("adapter", "n0-mainline-0.7.0", "serde_bencode-0.2.4", "iroh-dns-1.7.0", "n0-future-0.3.2", "multibase-0.9.3"):
                 self.assertTrue((destination / f"{tree}.provenance.json").is_file())
 
     def test_adapter_transform_and_reverse_validation(self) -> None:

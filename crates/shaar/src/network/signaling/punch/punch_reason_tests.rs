@@ -116,11 +116,13 @@ async fn an_answer_with_only_failing_probes_ends_on_probe() {
     assert_eq!(reason, EndReason::Probe);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_completed_probe_ends_on_direct_with_the_session() {
+    // iroh takes its clock from tokio: handshake on the running clock, pause after it.
+    let stored = Arc::new(Mutex::new(Some(direct_session().await)));
+    tokio::time::pause();
     let (mut client, peer) = pair();
     let server = answering(peer);
-    let stored = Arc::new(Mutex::new(Some(direct_session().await)));
     let seam = move |_: SocketAddr| {
         let taken = stored.lock().expect("session lock").take();
         std::future::ready(taken.ok_or(NetworkError::InvalidAddress))

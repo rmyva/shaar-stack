@@ -345,7 +345,7 @@ def build_expected(archives: dict[str, Path], modules: dict[str, object]):
             "future": ("n0-future-0.3.2", future, future_prepared, FUTURE_SHA),
             "mainline": ("n0-mainline-0.7.0", mainline, mainline_prepared, modules["mainline"].ARCHIVE_SHA256),
             "bencode": ("serde_bencode-0.2.4", bencode, bencode_prepared, modules["bencode"].ARCHIVE_SHA256),
-            "dns": ("iroh-dns-1.3.0", dns, dns_prepared, modules["dns"].ARCHIVE_SHA256),
+            "dns": ("iroh-dns-1.7.0", dns, dns_prepared, modules["dns"].ARCHIVE_SHA256),
             "multibase": (MULTIBASE_TOP, multibase, multibase_prepared, MULTIBASE_SHA)}
 
 
@@ -383,7 +383,7 @@ def verify_all(archives: dict[str, Path], destination: Path) -> dict[str, Path]:
             package = "serde_bencode"; version = "0.2.4"
         elif name == "dns":
             recipe = recipe_map(modules[name]); source = {"kind": "registry-archive", "archive_sha256": archive_sha}
-            package = "iroh-dns"; version = "1.3.0"
+            package = "iroh-dns"; version = "1.7.0"
         elif name == "multibase":
             recipe = recipe_map(modules[name]); source = {"kind": "registry-archive", "archive_sha256": archive_sha}
             package = "multibase"; version = "0.9.3"
@@ -427,7 +427,7 @@ def prepare_all(archives: dict[str, Path], destination: Path) -> dict[str, Path]
                 version = "0.3.2"
             else:
                 recipe = recipe_map(modules[name]); source = {"kind": "registry-archive", "archive_sha256": archive_sha}
-                package, version = {"mainline": ("n0-mainline", "0.7.0"), "bencode": ("serde_bencode", "0.2.4"), "dns": ("iroh-dns", "1.3.0"), "multibase": ("multibase", "0.9.3")}[name]
+                package, version = {"mainline": ("n0-mainline", "0.7.0"), "bencode": ("serde_bencode", "0.2.4"), "dns": ("iroh-dns", "1.7.0"), "multibase": ("multibase", "0.9.3")}[name]
             receipt = {"package": package, "version": version, "source": source,
                        "archive_sha256": archive_sha, "recipe_files": recipe,
                        "original_files": hashes(original), "prepared_files": hashes(prepared),
