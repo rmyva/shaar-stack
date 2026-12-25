@@ -14,11 +14,11 @@ import policy  # noqa: E402
 import runtime  # noqa: E402
 
 PACKAGES = {
-    "noq-proto": "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f",
-    "iroh": "885787b892b5e2507c701f132ecbd45d2bad4bbb75157a19427087c16dadb833",
-    "noq": "b78be567e796cfa74bb9bdc4117790af2d505eb887019cf8803244353eb09d89",
+    "noq-proto": "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
+    "iroh": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
+    "noq": "89e91d0e85b20fd0d66cada5764e57c072812060005b731d4aa9513a11027753",
 }
-VERSION = "1.3.0"
+VERSION = "1.7.0"
 MAX_ARCHIVE = 2 * 1024 * 1024
 
 
