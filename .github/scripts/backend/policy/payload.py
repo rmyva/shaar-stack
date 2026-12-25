@@ -17,97 +17,94 @@ def transport(text):
             application_data_filter: None,""")
     text = replace(text, "            send_fairness,", """            send_fairness,
             application_data_filter: _,""")
-    for direction in ("send", "receive"):
-        method = f"    pub fn datagram_{direction}_buffer_size"
-        text = replace(text, method, "    /// Empty datagrams consume one budget unit; zero budgets admit none.\n" + method)
-    return text
-
-
-def spaces(text):
-    text = replace(text, "    pub(super) other: bool,", """    pub(super) other: bool,
-    /// Application STREAM/DATAGRAM readiness, separate from control frames.
-    pub(super) application_data: bool,""")
-    text = replace(text, "            space_specific,\n            other,", """            space_specific,
-            other,
-            application_data: false,""", count=1 + 3)
-    # Three destructures bind the field; only the PacketSpace constructor is false.
-    text = replace(text, "            application_data: false,\n        } =", """            application_data,
-        } =""", count=3)
-    text = replace(text, "            other: false,", """            other: false,
-            application_data: false,""")
-    text = replace(text, "        space_specific || other", "        space_specific || other || application_data")
-    text = replace(text, "        !acks && !close && !space_specific && !other", "        !acks && !close && !space_specific && !other && !application_data")
-    text = replace(text, "        self.other |= other;", """        self.other |= other;
-        self.application_data |= application_data;""")
     return text
 
 
 def connection(text):
-    # A two-datagram ClientHello can fail before its path is validated; tell the peer at once.
-    # The anti-amplification limit of the send path still applies.
-    text = replace(text, "                .map(|p| p.data.validated && p.data.network_path == network_path)", """                .map(|p| {
-                    (p.data.validated || self.highest_space == SpaceKind::Initial)
-                        && p.data.network_path == network_path
-                })""")
-    text = replace(text, "        // CONNECTION_CLOSE is allowed", """        // Prefer application-eligible paths without changing control preference.
-        let may_send_application_data = match self.config.application_data_filter {
-            None => may_send_data,
-            Some(filter) => {
-                has_cids
-                    && !is_abandoned
-                    && filter(path_data.network_path)
-                    && (is_handshaking
-                        || (validated
-                            && (status == PathStatus::Available
-                                || !self.paths.iter().any(|(id, candidate)| {
-                                    self.remote_cids.contains_key(id)
-                                        && !self.abandoned_paths.contains(id)
-                                        && candidate.data.validated
-                                        && candidate.data.local_status() == PathStatus::Available
-                                        && filter(candidate.data.network_path)
-                                }))))
-            }
-        };
+    """STREAM and DATAGRAM leave only on allowed paths; control frames use every path."""
+    text = replace(text, "        // CONNECTION_CLOSE is allowed", """        // Payload prefers allowed paths; a refused Available path must not shadow a Backup.
+        let filter = self.config.application_data_filter;
+        let application_path = filter.is_none_or(|filter| filter(path_data.network_path));
+        let may_send_application_data = can_send_data
+            && application_path
+            && (is_handshaking
+                || status == PathStatus::Available
+                || !self.paths.iter().any(|(id, other)| {
+                    self.remote_cids.contains_key(id)
+                        && !self.abandoned_paths.contains(id)
+                        && other.data.validated
+                        && other.data.local_status() == PathStatus::Available
+                        && filter.is_none_or(|filter| filter(other.data.network_path))
+                }));
 
         // CONNECTION_CLOSE is allowed""")
-    text = replace(text, "            may_send_data,\n            may_send_close,", """            may_send_data,
+    text = replace(text, """            status_allows_data,
+            may_send_close,""", """            status_allows_data,
+            application_path,
             may_send_application_data,
             may_send_close,""")
-    text = replace(text, "    may_send_data: bool,", """    may_send_data: bool,
-    /// Payload permission never disables handshake, ACK or path-control frames.
+    text = replace(text, "    status_allows_data: bool,", """    status_allows_data: bool,
+    /// Whether the application filter allows payload on this network path.
+    application_path: bool,
+    /// Whether unpinned STREAM and DATAGRAM data may use this path.
     may_send_application_data: bool,""")
-    text = replace(text, "                    !can_send.is_empty() && scheduling_info.may_send_data", """                    ((can_send.acks || can_send.other) && scheduling_info.may_send_data)
-                        || (can_send.application_data && scheduling_info.may_send_application_data)""")
-    text = replace(text, "&& (can_send.other || can_send.space_specific)", "&& (can_send.other || can_send.application_data || can_send.space_specific)")
-    text = replace(text, "if can_send.other && !need_loss_probe && !can_send.close {", "if (can_send.other || can_send.application_data) && !need_loss_probe && !can_send.close {")
+    text = replace(text, """                    !can_send.is_empty()
+                        && scheduling_info.can_send_data
+                        && scheduling_info.status_allows_data
+""", """                    (!can_send.is_empty()
+                        && scheduling_info.can_send_data
+                        && scheduling_info.status_allows_data)
+                        // `other` also means control frames: ask for payload itself.
+                        || (space_id == SpaceId::Data
+                            && can_send.other
+                            && scheduling_info.may_send_application_data
+                            && self.has_unpinned_payload(path_id, max_packet_size))
+""")
+    text = replace(text, "    /// Computes the packet scheduling information for this path.\n", """    /// Whether unpinned STREAM data or a DATAGRAM that fits the packet is waiting.
+    fn has_unpinned_payload(&mut self, path_id: PathId, packet_size: usize) -> bool {
+        let pn = self.spaces[SpaceId::Data].for_path(path_id).peek_tx_number();
+        let max_size = packet_size.saturating_sub(self.predict_1rtt_overhead(pn, path_id));
+        self.streams.can_send_any_stream_data() || self.datagrams.outgoing.can_send_1rtt(max_size)
+    }
+
+    /// Computes the packet scheduling information for this path.
+""")
+    text = replace(text, """        let space_specific = self.streams.can_send_sticky_stream_data(path_id);
+""", """        let allowed = self
+            .config
+            .application_data_filter
+            .is_none_or(|filter| filter(network_path));
+        let space_specific = allowed && self.streams.can_send_sticky_stream_data(path_id);
+""")
+    text = replace(text, """        let other = self.streams.can_send_any_stream_data()
+            || self.datagrams.outgoing.can_send_1rtt(max_size);""", """        let other = allowed
+            && (self.streams.can_send_any_stream_data()
+                || self.datagrams.outgoing.can_send_1rtt(max_size));""")
     text = replace(text, """        // DATAGRAM
         let mut sent_datagrams = false;
         while !scheduling_info.is_abandoned
-            && scheduling_info.may_send_data""", """        // DATAGRAM
+            && scheduling_info.can_send_data
+            && scheduling_info.status_allows_data""", """        // DATAGRAM
         let mut sent_datagrams = false;
         while !scheduling_info.is_abandoned
             && scheduling_info.may_send_application_data""")
-    text = replace(text, """        // STREAM
-        if !scheduling_info.is_abandoned
-            && scheduling_info.may_send_data""", """        // STREAM
-        if !scheduling_info.is_abandoned
-            && scheduling_info.may_send_application_data""")
-    text = replace(text, """        let other = self.streams.can_send_stream_data()
-            || self
-                .datagrams
-                .outgoing
-                .front()
-                .is_some_and(|x| x.size(true) <= max_size);""", """        let payload_allowed = self.config.application_data_filter
-            .is_none_or(|filter| filter(network_path));
-        let application_data = payload_allowed
-            && (self.streams.can_send_stream_data()
-                || self.datagrams.outgoing.front().is_some_and(|x| x.size(true) <= max_size));""")
-    text = replace(text, """            space_specific,
-            other,
-        }""", """            space_specific,
-            other: false,
-            application_data,
-        }""")
+    # A pinned stream stays queued on a refused path; unpinned data follows the preference.
+    text = replace(text, """        if scheduling_info.can_send_data && space_id == SpaceId::Data {
+            self.streams.write_stream_frames(
+                builder,
+                stats,
+                path_id,
+                scheduling_info.status_allows_data,
+            );""", """        if scheduling_info.can_send_data
+            && scheduling_info.application_path
+            && space_id == SpaceId::Data
+        {
+            self.streams.write_stream_frames(
+                builder,
+                stats,
+                path_id,
+                scheduling_info.may_send_application_data,
+            );""")
     text = replace(text, "        let pto_max = self.max_pto_for_space(self.highest_space);", """        let pto_max = self.max_pto_for_space(self.highest_space);
         trace!(?now, ?pto_max, close_deadline = ?(now + 3 * pto_max), "connection close timer");""")
     text = replace(text, "                    ConnTimer::Close => {", """                    ConnTimer::Close => {

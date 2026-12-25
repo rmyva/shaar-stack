@@ -96,22 +96,14 @@ and `3496-3497` requeues their STREAM metadata. The corrected test distinguishes
 those mechanisms and retains exclusion, retransmission, exact-byte and FIN
 assertions; it does not modify backend recovery to satisfy the test.
 
-## Confirmed queue hardening and explicit stream reset
+## Explicit stream reset and path eligibility
 
-Published Noq counts raw payload lengths in DATAGRAM queues; empty records cost
-zero and can accumulate without bound. The new isolated patch charges at least
-one budget unit per queued datagram in admission, batches, receive eviction,
-serialization, single/batch dequeue and oversize removal. Nonempty payloads keep
-their original charge and wire representation is unchanged. A zero budget admits
-no records, including empty ones. These are accounting units, not an assertion
-that a record uses one byte of allocator memory.
-
-New tests exercise the actual receive queue and public connection APIs: bounded
-empty cardinality, mixed eviction order, single/batch budget release, stalled
-send backpressure, drop-oldest admission, positive empty-datagram transmission,
-and zero budgets. A queued-stream reset must release send-window capacity and
-send RESET_STREAM without serializing forbidden STREAM payload. This tests
-explicit protocol cancellation, not arbitrary async-future drop safety.
+A queued-stream reset must release send-window capacity and send RESET_STREAM without
+serializing forbidden STREAM payload. This tests explicit protocol cancellation, not
+arbitrary async-future drop safety. `payload_policy_paths.rs` adds pinned streams,
+two allowed paths, a refused Available path beside an allowed Backup, MTU discovery,
+migration to a refused address and a changing filter answer. DATAGRAM queue budgets
+are upstream behavior since 1.7.0 and have no patch or cases of ours.
 
 ## Explicitly not proven
 

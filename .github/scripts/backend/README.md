@@ -5,8 +5,8 @@ minimal iroh 1.3.0 configuration forwarder. P03's isolated fixtures import the
 same functions, rather than maintaining a second production policy.
 
 The patches live in the `policy` package, one module per topic: `payload`
-(application-data eligibility and its forwarder), `budgets` (datagram queues,
-incoming data, connection capacity), `native_path`, `shutdown` and `common`.
+(application-data eligibility and its forwarder), `budgets` (incoming data,
+connection capacity), `native_path`, `shutdown` and `common`.
 A new module must be listed in `prepare.py` and in `NOQ_RECIPE` of the
 native-graph projection.
 
@@ -20,7 +20,7 @@ usable; `provenance.json` is emitted only after all edits finish successfully.
 No archive code is imported or executed by preparation.
 
 The production source contains application readiness/eligibility, STREAM and
-DATAGRAM writer checks, bounded empty-DATAGRAM accounting, the iroh forwarder and
+DATAGRAM writer checks, the iroh forwarder and
 an optional pre-accept incoming-budget bridge. The same-version Noq async wrapper
 also receives counted raw-datagram ingress admission.
 It does not add fixture-only path-open/disable-NAT hooks, a Transmit constructor,
@@ -112,47 +112,12 @@ chosen-send-error preconditions, then fail only POST_FATAL_NOTIFICATION_DEADLINE
 Handshake, barrier, outer, slot-reuse and cleanup timeouts cannot satisfy it.
 These new regressions require CI validation; they have not been run locally.
 
-## Close of a failed first flight
+## Covered by upstream 1.7.0
 
-Our ClientHello carries a hybrid key share and fills two datagrams, so the server reads
-its TLS part (the ALPN list included) from the second one. When that fails, Noq 1.3.0
-sends CONNECTION_CLOSE only over a validated path, and no path is validated before a
-Handshake packet arrives. The server stayed silent and the client waited for its own
-timeout instead of learning the refusal (CI run 50990784163, 2026-12-22: a peer without
-the control ALPN, and a Server with a full data pool).
-
-`policy.connection` lets the close leave while the connection is still in the Initial
-space. The remote must be the address of the path, and the limit of three times the
-received bytes, which Noq checks on every server send over a path that is not validated,
-still applies (RFC 9000, sections 8.1 and 10.2.3). The later phases keep the original rule.
-The regressions are the SDK cases `exchange_to_data_only_endpoint_is_typed_and_bounded`
-and `full_data_pool_refuses_data_before_the_client_has_a_session`.
-
-## Published protocol memory limits
-
-`limits/proto_memory.py` back-ports three limits that 1.3.0 lacks: two of noq-proto 1.4.0
-(the fork counterparts of RUSTSEC-2026-0339 and RUSTSEC-2026-0185/0341) and one of 1.6.0.
-
-A NEW_CONNECTION_ID that was already retired now passes the same pending-retirement
-bound (50) as the sibling branch and fails with CONNECTION_ID_LIMIT_ERROR.
-
-A stream reassembly buffer compacts once it holds more than 2,048 chunks, merging every
-contiguous run, and fails the connection with INTERNAL_ERROR (as upstream does) when more
-than 1,024 separate spans remain. After compaction a span means a hole in the stream:
-alternate loss of 1,150-byte frames makes about 342 spans in a 768 KiB window and about
-456 in the 1 MiB connection window, so both stay under half of the cap. Honest traffic
-needs more than 1,023 open holes to reach it, one per 768 bytes of a 768 KiB window.
-Unordered streams keep unread data below the read count during compaction, which 1.3.0
-could discard. The CRYPTO stream uses the same cap.
-
-A peer may retire only connection IDs that were sent to it (upstream 1.6.0, noq issue 7).
-Each retirement queues a replacement ID, and 1.3.0 accepted the retirement of an ID still in
-that queue, so a peer that never acknowledges could grow the queue without a bound. Such a
-frame now closes the connection with PROTOCOL_VIOLATION.
-
-The Rust cases (`memory_limits`) run in the main CI backend step against the prepared
-protocol archive and its unchanged lock. No connection-level case injects a repeated
-retired ID: the bound is tested on its helper, and `checks.py` pins that both branches call it.
+DATAGRAM queues charge the size of each record, so empty datagrams are bounded. A close
+of a failed first flight leaves while the Initial keys exist. Retired connection IDs,
+unsent connection IDs and the chunk count of STREAM and CRYPTO reassembly are bounded.
+The patches for these are gone.
 
 ## Raw datagram queue boundary
 

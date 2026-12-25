@@ -1,32 +1,7 @@
-"""Ingress budgets: datagram queues, pending incoming data and connection capacity."""
+"""Ingress budgets: pending incoming data and connection capacity."""
 from pathlib import Path
 
 from .common import replace
-
-
-def datagrams(text):
-    text = replace(text, "if data.len() > Ord::min(max, send_buffer_size) {", "if data.len() > max || queued_len(data.len()) > send_buffer_size {")
-    text = replace(text, ".any(|data| data.len() > Ord::min(max, send_buffer_size))", ".any(|data| data.len() > max || queued_len(data.len()) > send_buffer_size)")
-    text = replace(text, "outgoing_total += data.len();", "outgoing_total += queued_len(data.len());", count=2)
-    text = replace(text, "self.outgoing_total -= prev.data.len();", "self.outgoing_total -= queued_len(prev.data.len());")
-    text = replace(text, "self.outgoing_total -= datagram.data.len();", "self.outgoing_total -= queued_len(datagram.data.len());", count=2)
-    text = replace(text, "checked_add(datagram_len)", "checked_add(queued_len(datagram_len))")
-    text = replace(text, "if datagram.data.len() > window {", "if queued_len(datagram.data.len()) > window {")
-    text = replace(text, "while datagram.data.len() + self.recv_buffered > window {", "while self.recv_buffered > window - queued_len(datagram.data.len()) {")
-    text = replace(text, "self.recv_buffered += datagram.data.len();", "self.recv_buffered += queued_len(datagram.data.len());")
-    text = replace(text, "self.recv_buffered -= x.len();", "self.recv_buffered -= queued_len(x.len());")
-    text = replace(text, "received_bytes += d.data.len();", "received_bytes += queued_len(d.data.len());")
-    text = replace(text, "    /// Bytes available in the outgoing datagram buffer", "    /// Queue budget available; an empty datagram consumes one unit.")
-    text = replace(text, "#[derive(Default)]\npub(super) struct DatagramState", """// A byte-only budget otherwise permits unbounded empty-datagram metadata.
-fn queued_len(payload_len: usize) -> usize {
-    payload_len.max(1)
-}
-
-#[derive(Default)]
-pub(super) struct DatagramState""")
-    text = replace(text, "    /// Number of bytes of datagrams that have been received by the local transport but not\n    /// delivered to the application", "    /// Received payload budget, charging at least one unit per queued datagram.")
-    return text
-
 
 
 def listener_limits(root: Path):

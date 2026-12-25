@@ -8,15 +8,15 @@ use std::{net::IpAddr, time::Duration};
 use super::util::{ConnPair, ConnPairBuilder, ManyToManyRouting, Pair};
 use crate::{Dir, FourTuple, PathId, PathStatus, Side};
 
-fn deny(_: FourTuple) -> bool {
+pub(super) fn deny(_: FourTuple) -> bool {
     false
 }
 
-fn allow(_: FourTuple) -> bool {
+pub(super) fn allow(_: FourTuple) -> bool {
     true
 }
 
-fn enqueue(pair: &mut ConnPair, side: Side) {
+pub(super) fn enqueue(pair: &mut ConnPair, side: Side) {
     enqueue_connection(pair.conn_mut(side));
 }
 
@@ -33,7 +33,7 @@ fn enqueue_connection(connection: &mut crate::Connection) {
         .unwrap();
 }
 
-fn assert_no_payload(pair: &mut ConnPair, side: Side) {
+pub(super) fn assert_no_payload(pair: &mut ConnPair, side: Side) {
     let stats = pair.conn_mut(side).stats();
     assert_eq!(stats.frame_tx.stream, 0, "STREAM serialization forbidden");
     assert_eq!(
@@ -45,7 +45,7 @@ fn assert_no_payload(pair: &mut ConnPair, side: Side) {
 
 #[test]
 fn payload_policy_all_denied_bootstraps_and_becomes_quiescent() {
-    let mut builder = ConnPairBuilder::default().disable_mtud_discovery();
+    let mut builder = ConnPairBuilder::default();
     builder.client_transport_cfg.application_data_filter(deny);
     builder.server_transport_cfg.application_data_filter(deny);
     let mut pair = builder.connect();
@@ -67,7 +67,7 @@ fn payload_policy_all_denied_bootstraps_and_becomes_quiescent() {
 
 #[test]
 fn payload_policy_allow_positive_calibration() {
-    let mut builder = ConnPairBuilder::default().disable_mtud_discovery();
+    let mut builder = ConnPairBuilder::default();
     builder.client_transport_cfg.application_data_filter(allow);
     builder.server_transport_cfg.application_data_filter(allow);
     let mut pair = builder.connect();
@@ -85,7 +85,7 @@ fn payload_policy_allow_positive_calibration() {
 
 #[test]
 fn payload_policy_is_independent_in_each_direction() {
-    let mut builder = ConnPairBuilder::default().disable_mtud_discovery();
+    let mut builder = ConnPairBuilder::default();
     builder.client_transport_cfg.application_data_filter(deny);
     let mut pair = builder.connect();
     enqueue(&mut pair, Side::Client);
@@ -100,7 +100,7 @@ fn payload_policy_is_independent_in_each_direction() {
 
 #[test]
 fn payload_policy_denial_preserves_send_backpressure() {
-    let mut builder = ConnPairBuilder::default().disable_mtud_discovery();
+    let mut builder = ConnPairBuilder::default();
     builder.client_transport_cfg.application_data_filter(deny);
     builder.client_transport_cfg.send_window(4);
     let mut pair = builder.connect();
@@ -124,11 +124,11 @@ fn payload_policy_denial_preserves_send_backpressure() {
 }
 
 // Synthetic route classification only; production needs authenticated transport mapping.
-fn allow_secondary_tuple(path: FourTuple) -> bool {
-    matches!(path.remote.ip(), IpAddr::V6(ip) if ip.segments()[7] > 1)
+pub(super) fn allow_secondary_tuple(path: FourTuple) -> bool {
+    matches!(path.remote().ip(), IpAddr::V6(ip) if ip.segments()[7] > 1)
 }
 
-fn open_backup(pair: &mut ConnPair, tuple: FourTuple) -> PathId {
+pub(super) fn open_backup(pair: &mut ConnPair, tuple: FourTuple) -> PathId {
     let id = pair
         .open_path(Side::Client, tuple, PathStatus::Backup)
         .unwrap();
@@ -180,7 +180,6 @@ fn payload_policy_backup_preference_and_path_recovery() {
     ];
     let mut builder = ConnPair::builder()
         .enable_multipath()
-        .disable_mtud_discovery()
         .with_routes(ManyToManyRouting::simple_symmetric(clients, servers));
     builder
         .client_transport_cfg
@@ -197,13 +196,7 @@ fn payload_policy_backup_preference_and_path_recovery() {
     assert_no_payload(&mut pair, Side::Client);
     assert_no_payload(&mut pair, Side::Server);
 
-    let first = open_backup(
-        &mut pair,
-        FourTuple {
-            remote: servers[1],
-            local_ip: Some(clients[1].ip()),
-        },
-    );
+    let first = open_backup(&mut pair, FourTuple::new(servers[1], Some(clients[1].ip())));
     // No requeue: appearance of an eligible path must release pending data.
     assert_backup_payload(&mut pair, first);
     let before = pair
@@ -234,13 +227,7 @@ fn payload_policy_backup_preference_and_path_recovery() {
     assert!(!pair.drive_bounded(100));
     assert_control_only(&mut pair);
 
-    let recovered = open_backup(
-        &mut pair,
-        FourTuple {
-            remote: servers[2],
-            local_ip: Some(clients[2].ip()),
-        },
-    );
+    let recovered = open_backup(&mut pair, FourTuple::new(servers[2], Some(clients[2].ip())));
     assert_ne!(first, recovered);
     assert_backup_payload(&mut pair, recovered);
     assert!(!pair.is_closed(Side::Client));
@@ -251,9 +238,7 @@ fn payload_policy_backup_preference_and_path_recovery() {
 fn payload_policy_resumed_client_zero_rtt() {
     let cases: [(bool, fn(FourTuple) -> bool); 2] = [(true, allow), (false, deny)];
     for (permitted, filter) in cases {
-        let mut builder = ConnPairBuilder::default()
-            .disable_mtud_discovery()
-            .with_latency(Duration::ZERO);
+        let mut builder = ConnPairBuilder::default().with_latency(Duration::ZERO);
         builder.client_transport_cfg.application_data_filter(filter);
         builder.server_transport_cfg.application_data_filter(filter);
         let (mut pair, config) = builder.build_pair();
@@ -301,9 +286,7 @@ fn payload_policy_resumed_client_zero_rtt() {
 fn payload_policy_server_half_rtt_before_client_finished() {
     let cases: [(bool, fn(FourTuple) -> bool); 2] = [(true, allow), (false, deny)];
     for (permitted, filter) in cases {
-        let mut builder = ConnPairBuilder::default()
-            .disable_mtud_discovery()
-            .with_latency(Duration::ZERO);
+        let mut builder = ConnPairBuilder::default().with_latency(Duration::ZERO);
         builder.server_transport_cfg.application_data_filter(filter);
         let (mut pair, config) = builder.build_pair();
         let client = pair.begin_connect(config);
@@ -359,7 +342,6 @@ fn payload_policy_lost_stream_retransmission_survives_path_change() {
         ];
         let mut builder = ConnPair::builder()
             .enable_multipath()
-            .disable_mtud_discovery()
             .with_routes(ManyToManyRouting::simple_symmetric(clients, servers));
         builder
             .client_transport_cfg
@@ -368,13 +350,7 @@ fn payload_policy_lost_stream_retransmission_survives_path_change() {
             .server_transport_cfg
             .application_data_filter(allow_secondary_tuple);
         let mut pair = builder.connect();
-        let lost = open_backup(
-            &mut pair,
-            FourTuple {
-                remote: servers[1],
-                local_ip: Some(clients[1].ip()),
-            },
-        );
+        let lost = open_backup(&mut pair, FourTuple::new(servers[1], Some(clients[1].ip())));
 
         // Only the control route remains reachable; data packets are actually dropped.
         pair.routes = ManyToManyRouting::simple_symmetric([clients[0]], [servers[0]]).into();
@@ -428,13 +404,7 @@ fn payload_policy_lost_stream_retransmission_survives_path_change() {
         pair.routes =
             ManyToManyRouting::simple_symmetric([clients[0], clients[2]], [servers[0], servers[2]])
                 .into();
-        let recovered = open_backup(
-            &mut pair,
-            FourTuple {
-                remote: servers[2],
-                local_ip: Some(clients[2].ip()),
-            },
-        );
+        let recovered = open_backup(&mut pair, FourTuple::new(servers[2], Some(clients[2].ip())));
         assert!(pair.path_stats(sender, recovered).unwrap().frame_tx.stream > 0);
         assert!(
             pair.conn_mut(sender).stats().frame_tx.stream > 1,
