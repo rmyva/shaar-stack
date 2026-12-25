@@ -77,10 +77,30 @@ impl ConnectionSender {
 struct ConnectionSet {""")
     text = replace(text, "senders: FxHashMap<ConnectionHandle, mpsc::UnboundedSender<ConnectionEvent>>", "senders: FxHashMap<ConnectionHandle, ConnectionSender>")
     text = replace(text, "self.senders.insert(handle, send);", "self.senders.insert(handle, ConnectionSender::new(send));")
-    text = replace(text, "    recv_limiter: WorkLimiter,", "    recv_limiter: WorkLimiter,\n    datagram_memory: Arc<Budget>,")
-    text = replace(text, "            recv_limiter: WorkLimiter::new(RECV_TIME_BOUND),", "            recv_limiter: WorkLimiter::new(RECV_TIME_BOUND),\n            datagram_memory: Budget::new(DATAGRAM_MEMORY_LIMIT),")
-    text = replace(text, """                        let mut data: BytesMut = buf[0..meta.len].into();
-                        while !data.is_empty() {""", """                        let mut data: BytesMut = buf[0..meta.len].into();
+    text = replace(text, """    /// Reused buffer that received datagrams are copied into and split into owned slices.
+    datagrams: BytesMut,
+""", "    datagram_memory: Arc<Budget>,\n")
+    text = replace(text, "            datagrams: BytesMut::with_capacity(datagram_capacity),\n",
+                   "            datagram_memory: Budget::new(DATAGRAM_MEMORY_LIMIT),\n")
+    # Upstream splits one shared batch copy, where a small slice pins the whole block.
+    text = replace(text, """                    // Copy the received batch into `datagrams` and split each datagram off as
+                    // an owned slice. We can't read directly into `datagrams` and drop
+                    // `recv_buf`: once a slice has been handed to a connection the allocation
+                    // is shared, so the next `reserve` must allocate fresh backing memory.
+                    // Reading in place would therefore mean reserving the worst-case iovec
+                    // envelope before every poll and reallocating it whenever a prior datagram
+                    // is still in flight. `recv_buf` stays an allocate-once scratch buffer, and
+                    // we reserve only the bytes actually received.
+                    let batch_len = metas.iter().take(msgs).map(|meta| meta.len).sum();
+                    self.datagrams.reserve(batch_len);
+                    for (meta, buf) in metas.iter().zip(iovs.iter()).take(msgs) {
+                        self.datagrams.extend_from_slice(&buf[..meta.len]);
+                    }
+                    for meta in metas.iter().take(msgs) {
+                        let mut data = self.datagrams.split_to(meta.len);
+                        while !data.is_empty() {""", """                    for (meta, buf) in metas.iter().zip(iovs.iter()).take(msgs) {
+                        // One exact allocation per group: a queued slice pins no other group.
+                        let mut data: BytesMut = buf[0..meta.len].into();
                         let Some(lease) = self.datagram_memory.reserve(data.capacity()) else {
                             continue;
                         };
@@ -229,7 +249,10 @@ ENDPOINT_ABORT_OLD = """        let mut endpoint = self.0.state.lock().unwrap();
         // Drop all outgoing channels, signaling the termination of the endpoint to the associated
         // connections.
         endpoint.recv_state.connections.senders.clear();
-        endpoint.recv_state.connections.active_connections = 0;"""
+        endpoint.recv_state.connections.active_connections = 0;
+        // Wake callers waiting for the connection state cleared above.
+        self.0.shared.all_draining.notify_waiters();
+        self.0.shared.idle.notify_waiters();"""
 ENDPOINT_ABORT_NEW = """        let senders = {
             let mut endpoint = self.0.state.lock().unwrap();
             endpoint.driver_lost = true;

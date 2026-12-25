@@ -2,6 +2,7 @@
 
 use super::util::ConnPair;
 use crate::{ConnectionError, Event, Side};
+use alloc::borrow::ToOwned;
 use std::io::ErrorKind;
 
 #[test]

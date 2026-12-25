@@ -14,7 +14,7 @@ REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 def metadata():
     packages = []
     nodes = []
-    for name, version in (("noq", "1.3.0"), ("tokio", "1.54.1"),
+    for name, version in (("noq", "1.7.0"), ("tokio", "1.54.1"),
                           ("rustls", "0.23.46"), ("rcgen", "0.14.10"), ("rcgen", "0.13.2")):
         key = f"{name}@{version}"
         packages.append({"id": key, "name": name, "version": version,

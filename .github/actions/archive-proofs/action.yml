@@ -262,7 +262,7 @@ runs:
       run: |
         set -euo pipefail
         script=.github/scripts/tests/noq_driver/prepare.py
-        rustfmt --edition 2024 --check .github/scripts/tests/noq_driver/{suite,support,protocol,internals}.rs
+        rustfmt --edition 2024 --check .github/scripts/tests/noq_driver/{suite,support,protocol,probes/internals,probes/ingress}.rs
         python -I "$script" archive --backend target/backend --destination target/noq-driver-archive
         python -I "$script" counterfactual --backend target/backend --destination target/noq-driver-counterfactual
         for package in noq noq-proto; do

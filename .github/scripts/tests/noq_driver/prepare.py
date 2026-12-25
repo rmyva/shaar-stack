@@ -34,23 +34,47 @@ PROTOCOL_SETUP = '''    #[cfg(test)]
 
 '''
 INTERNAL_MODULE = '\n#[cfg(test)]\n#[path = "driver_failure_internals.rs"]\nmod driver_failure;\n'
+INGRESS_MODULE = '\n#[cfg(test)]\n#[path = "driver_failure_ingress.rs"]\nmod driver_failure;\n'
+# Test builds of noq cannot see cfg(test) items of noq-proto, so these are unconditional.
+DATAGRAM_HOOK = '''
+impl ConnectionEvent {
+    #[doc(hidden)]
+    pub fn driver_test_datagram(self) -> bytes::BytesMut {
+        match self.0 {
+            ConnectionEventInner::Datagram(event) => event.first_decode.driver_test_buffer(),
+            _ => panic!("datagram event expected"),
+        }
+    }
+}
+'''
+DECODE_HOOK = '''
+impl PartialDecode {
+    pub(crate) fn driver_test_buffer(self) -> bytes::BytesMut {
+        self.buf.into_inner()
+    }
+}
+'''
 
 
 def install_hooks(roots, destination):
     connection = roots["noq"] / "src/connection.rs"
     mutex = roots["noq"] / "src/mutex.rs"
     protocol = roots["noq-proto"] / "src/connection/mod.rs"
-    inputs = {path: path.read_text(encoding="utf-8") for path in (connection, mutex, protocol)}
+    appended = {connection: INTERNAL_MODULE,
+                roots["noq"] / "src/endpoint.rs": INGRESS_MODULE,
+                roots["noq-proto"] / "src/shared.rs": DATAGRAM_HOOK,
+                roots["noq-proto"] / "src/packet.rs": DECODE_HOOK}
+    inputs = {path: path.read_text(encoding="utf-8") for path in (*appended, mutex, protocol)}
     if any("driver_test_" in text or "mod driver_failure;" in text for text in inputs.values()):
         raise ValueError("unexpected existing driver inspection hooks")
     anchor = "        pub(crate) fn new(value: T) -> Self {"
     outputs = {
-        connection: inputs[connection] + INTERNAL_MODULE,
+        **{path: inputs[path] + hook for path, hook in appended.items()},
         mutex: replace(inputs[mutex], anchor, MUTEX_PROBE + anchor, count=2),
         protocol: replace(inputs[protocol], runtime.LOCAL_ABORT_API, PROTOCOL_SETUP + runtime.LOCAL_ABORT_API),
     }
     restored = {
-        connection: outputs[connection][:-len(INTERNAL_MODULE)],
+        **{path: outputs[path][:-len(hook)] for path, hook in appended.items()},
         mutex: replace(outputs[mutex], MUTEX_PROBE, "", count=2),
         protocol: replace(outputs[protocol], PROTOCOL_SETUP, ""),
     }
@@ -64,7 +88,8 @@ def install_hooks(roots, destination):
             "reversal_matches_production": True,
         }
         path.write_text(text, encoding="utf-8", newline="\n")
-    shutil.copyfile(HERE / "internals.rs", roots["noq"] / "src/driver_failure_internals.rs")
+    for name in ("internals", "ingress"):
+        shutil.copyfile(HERE / "probes" / f"{name}.rs", roots["noq"] / f"src/driver_failure_{name}.rs")
     (destination / "fixture-hooks.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
 
@@ -72,7 +97,7 @@ def copy_sources(backend, destination):
     destination.mkdir(parents=True, exist_ok=False)
     roots = {}
     for name in ("noq", "noq-proto"):
-        source = backend / name / f"{name}-1.3.0"
+        source = backend / name / f"{name}-1.7.0"
         target = destination / name
         shutil.copytree(source, target, ignore=shutil.ignore_patterns("target", "__pycache__"))
         roots[name] = target
@@ -106,7 +131,7 @@ def archive_fixture(backend, destination):
     for index, block in enumerate(blocks[1:], 1):
         entry = tomllib.loads("[[package]]" + block)["package"][0]
         if entry["name"] == "noq-proto":
-            if entry["version"] != "1.3.0" or entry.get("checksum") != "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f":
+            if entry["version"] != "1.7.0" or entry.get("checksum") != "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872":
                 raise ValueError("runtime archive protocol identity changed")
             blocks[index] = "\n".join(line for line in block.split("\n")
                 if not line.startswith(("source =", "checksum =")))
@@ -138,7 +163,7 @@ publish = false
     manifest += graph.manifest_dependencies(metadata)
     manifest += "\n[patch.crates-io]\n"
     for name in ("noq", "noq-proto"):
-        path = (backend / name / f"{name}-1.3.0").resolve().as_posix()
+        path = (backend / name / f"{name}-1.7.0").resolve().as_posix()
         manifest += f'{name} = {{ path = {json.dumps(path)} }}\n'
     (destination / "Cargo.toml").write_text(manifest, encoding="utf-8")
     shutil.copyfile(product_lock, destination / "Cargo.lock")
