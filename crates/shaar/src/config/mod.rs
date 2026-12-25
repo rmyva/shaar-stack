@@ -31,8 +31,8 @@ pub use network::{
     NetworkSettings, RelayPeerId, RelayPeerIdError, SignalingNetwork, YggNetwork,
 };
 pub(crate) use network::{BootstrapHost, BootstrapStartNote};
-pub(crate) use raw::address_scope;
 pub(crate) use network::{MainlineFile, NetworkFile, SignalingFile, YggFile};
+pub(crate) use raw::address_scope;
 pub use raw::{Fallback, PublishAddress};
 pub(crate) use server::DEFAULT_KEY_FILE;
 pub(crate) use server::ServerParts;
