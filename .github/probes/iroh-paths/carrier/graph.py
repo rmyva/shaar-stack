@@ -12,7 +12,7 @@ ROOTS = {"shaar", "shaar-p2p", "iroh", "noq", "noq-proto", "libp2p", "libp2p-rel
 PATCHED = {"iroh", "noq", "noq-proto"}
 # Registry identities the product replaces with its reviewed prepared path packages.
 PATH_PREPARED = {("iroh-dns", "1.7.0"), ("n0-future", "0.3.2"), ("simple-dns", "0.13.1")}
-PROBE_LOCK_SHA = "PENDING_FILE_.github/probes/iroh-paths/Cargo.lock"
+PROBE_LOCK_SHA = "2666d977b48e80e57e90d0610aefbbcf7c081d26151b8d648f16da712ac37783"
 OBSERVATION_ROOTS = {
     ("n0-qlog", "0.2.0", "registry+https://github.com/rust-lang/crates.io-index"),
     ("serde_json", "1.0.157", "registry+https://github.com/rust-lang/crates.io-index"),

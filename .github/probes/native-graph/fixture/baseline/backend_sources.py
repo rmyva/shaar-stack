@@ -10,7 +10,7 @@ platform build leaf; its digests are read from the proofs of full CI run
 43672795289 and keep their own version and recipe digests.
 """
 OLD_RECIPE = "331d95d85eb52c0f6262e755a89e00f85fd4dc0f53c0b88938a7588b1e6b73a3"
-NEW_RECIPE = "PENDING_FILE_backend_recipe"
+NEW_RECIPE = "a9509553c02f919545ef935788d411a128ed43ea4b55d6d1474ba2ce3005845b"
 # The control stays on the old release; the candidate carries the new one.
 DEFAULT_VERSIONS = {"old": "1.3.0", "new": "1.7.0"}
 SOURCES = {
@@ -18,25 +18,25 @@ SOURCES = {
         "old_archive": "885787b892b5e2507c701f132ecbd45d2bad4bbb75157a19427087c16dadb833",
         "new_archive": "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359",
         "old_tree": "c8182c55a66810eed855e52543edb1d0691e6b4e2393d3025588c2da67615be6",
-        "new_tree": "PENDING_TREE_iroh",
+        "new_tree": "affca9eaa6423e2b30f8f3f6b46f80525b1ada1c7f21b0cd7e5142a8acf925f0",
         "old_manifest": "d9d5c5df6b0ee9358e9310f0d941cc58fb2bd03d9368c9c0215fff8011e831d1",
-        "new_manifest": "PENDING_MANIFEST_iroh",
+        "new_manifest": "760857b0c69a2156978a2d8388ff9a228bb7f40e3c813ac728d3df8dc7bde300",
     },
     "noq": {
         "old_archive": "b78be567e796cfa74bb9bdc4117790af2d505eb887019cf8803244353eb09d89",
         "new_archive": "89e91d0e85b20fd0d66cada5764e57c072812060005b731d4aa9513a11027753",
         "old_tree": "ea2455871fb6dda13c1d03218beea5f825105f467d753063f875635bf252afaf",
-        "new_tree": "PENDING_TREE_noq",
+        "new_tree": "628061431ccba5d17b1fb4287c0d85a39c7a026507e339792e3e2a837217bf51",
         "old_manifest": "a49ba8ddcd1c5ad6d90a4d197f88fe97e831c0e40f50386f7a1eca51556b4975",
-        "new_manifest": "PENDING_MANIFEST_noq",
+        "new_manifest": "48603798eec59fd01333f9c9169a25217a6d06a7ab6fc51edf847eea6100745d",
     },
     "noq-proto": {
         "old_archive": "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f",
         "new_archive": "554fa94a7dd9ef63d7b2dbf7d851466945d4ee6a0f76f512dba1f3a406d2a872",
         "old_tree": "0e7da31c77c716cd0a40386650d2fd8ba4fb86191fc00626e00d961bfebd263f",
-        "new_tree": "PENDING_TREE_noq-proto",
+        "new_tree": "131fc2abe7df52fef483b8cbb2c4383e34ead7b5019f118cb153f0ff0d4a002f",
         "old_manifest": "eb3d46d3486b825d9671b410de97613da59ef6c98365c89d83363e5569307dcb",
-        "new_manifest": "PENDING_MANIFEST_noq-proto",
+        "new_manifest": "f242f2171eec84e3021b03693669b2ba8314e0caa125b6d33a2bcece8882315e",
     },
     "hickory-resolver": {
         "version": "0.26.3",
