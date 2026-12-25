@@ -339,7 +339,7 @@ Windows step that died without output. A full run now takes 44 minutes, and two 
     fork runs two at once. A later merge of `main` brings a new run, which costs less than an hour of waiting.
 24. **A manifest line of a dependency or a feature is a lane of its own**, with its own run before it joins a
     train: the graph proof and the notices pin the set of the product build, and reading cannot predict them.
-25. **Before the first run, the checks that read the changed files are listed** (scratch `guards-of.sh`): tests
+25. **Before the first run, the checks that read the changed files are listed** (scratch `guards_of.py`; its first version was a shell script that found nothing, item 19 above): tests
     that embed a changed file with `include_str!`, scripts of `.github` that name it, changed manifest lines and
     new key seeds. Each listed check is opened and read. An agent's statement that no guard is affected is
     not evidence.
