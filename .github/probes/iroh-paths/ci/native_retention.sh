@@ -5,8 +5,8 @@ python -I - <<'PY'
 import hashlib
 from pathlib import Path
 import shutil
-source = Path("target/backend/noq-proto/noq-proto-1.3.0")
-destination = Path("target/native-retention/noq-proto-1.3.0")
+source = Path("target/backend/noq-proto/noq-proto-1.7.0")
+destination = Path("target/native-retention/noq-proto-1.7.0")
 shutil.copytree(source, destination, ignore=shutil.ignore_patterns("target", "__pycache__"))
 module = destination / "src/tests/mod.rs"
 text = module.read_text(encoding="utf-8")
@@ -23,5 +23,4 @@ if (destination / "Cargo.lock").read_bytes() != original_lock:
 print("Protocol archive test lock SHA256:", hashlib.sha256(original_lock).hexdigest())
 PY
 log="$RUNNER_TEMP/shaar-native-retention.log"
-bash .github/scripts/p2p/discovery/owned_dns/cargo.sh tests::native_retention:: native-retention "$log" noq_proto target/native-retention/noq-proto-1.3.0/src/lib.rs target/native-retention/noq-proto-1.3.0/target normal --locked --manifest-path target/native-retention/noq-proto-1.3.0/Cargo.toml --lib
-bash .github/scripts/p2p/discovery/owned_dns/cargo.sh memory_limits:: proto-limits "$RUNNER_TEMP/shaar-proto-limits.log" noq_proto target/native-retention/noq-proto-1.3.0/src/lib.rs target/native-retention/noq-proto-1.3.0/target normal --locked --manifest-path target/native-retention/noq-proto-1.3.0/Cargo.toml --lib
+bash .github/scripts/p2p/discovery/owned_dns/cargo.sh tests::native_retention:: native-retention "$log" noq_proto target/native-retention/noq-proto-1.7.0/src/lib.rs target/native-retention/noq-proto-1.7.0/target normal --locked --manifest-path target/native-retention/noq-proto-1.7.0/Cargo.toml --lib

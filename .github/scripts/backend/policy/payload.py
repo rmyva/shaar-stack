@@ -116,7 +116,11 @@ def connection(text):
 
 
 def forwarder(text):
-    method = "    pub fn send_fairness(mut self, value: bool) -> Self {\n        self.0.send_fairness(value);\n        self\n    }"
+    method = """    pub fn send_fairness(mut self, value: bool) -> Self {
+        #[allow(deprecated)]
+        self.0.send_fairness(value);
+        self
+    }"""
     return replace(text, method, method + """
 
     /// Immutable application-payload policy; control remains enabled.

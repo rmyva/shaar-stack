@@ -7,7 +7,7 @@ at `843e396` passed on each of Ubuntu and Windows: three preparation rejection
 controls, 16 unit tests, and the real iroh deny-all/allow-all calibration,
 with no failures or ignored Rust tests. Actual logs were inspected.
 
-This CI-only extension patches the published iroh 1.3.0 wrapper with one explicit
+This CI-only extension patches the published iroh 1.7.0 wrapper with one explicit
 forwarder for the existing Noq application-payload callback. Both archive digests
 must match the reviewed standalone lock. Preparation changes sources as data;
 compilation and tests run only in GitHub CI. The production workspace and original

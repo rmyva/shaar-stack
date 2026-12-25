@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Installed as tests::native_retention in the prepared Noq-proto 1.3.0 copy.
+// Installed as tests::native_retention in the prepared Noq-proto 1.7.0 copy.
 use std::time::Duration;
 
 use assert_matches::assert_matches;

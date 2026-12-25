@@ -13,8 +13,8 @@ names = {"PROTOCOL_CLOSE_OLD", "PROTOCOL_CLOSE_NEW"}
 blocks = {node.targets[0].id: ast.literal_eval(node.value) for node in policy.body
           if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
           and node.targets[0].id in names}
-source = Path("target/backend/iroh/iroh-1.3.0")
-destination = Path("target/protocol-close-counterfactual/iroh-1.3.0")
+source = Path("target/backend/iroh/iroh-1.7.0")
+destination = Path("target/protocol-close-counterfactual/iroh-1.7.0")
 original = (source / "src/socket.rs").read_bytes()
 old, new = (blocks[name].encode("utf-8") for name in ("PROTOCOL_CLOSE_OLD", "PROTOCOL_CLOSE_NEW"))
 if original.count(new) != 1 or old in original:
@@ -42,7 +42,7 @@ print("Exact protocol-close reversal SHA256:", receipt["restored_socket_sha256"]
 PY
 test_name=network::signaling::endpoint::tests::high_pto_close_joins_native_socket_with_connecting_and_endpoint_aliases_retained
 log="$RUNNER_TEMP/shaar-protocol-close-counterfactual.log"
-if cargo --config 'patch.crates-io.iroh.path="target/protocol-close-counterfactual/iroh-1.3.0"' test -p shaar --lib --locked "$test_name" -- --exact --color never >"$log" 2>&1; then
+if cargo --config 'patch.crates-io.iroh.path="target/protocol-close-counterfactual/iroh-1.7.0"' test -p shaar --lib --locked "$test_name" -- --exact --color never >"$log" 2>&1; then
   status=0
 else
   status=$?
@@ -59,7 +59,7 @@ python -I - <<'PY'
 import hashlib
 import json
 from pathlib import Path
-source = Path("target/backend/iroh/iroh-1.3.0")
+source = Path("target/backend/iroh/iroh-1.7.0")
 receipt = json.loads(Path("target/protocol-close-counterfactual/receipt.json").read_text(encoding="utf-8"))
 actual = {path.relative_to(source).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
           for path in source.rglob("*") if path.is_file()}

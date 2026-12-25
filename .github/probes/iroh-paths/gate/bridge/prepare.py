@@ -17,7 +17,8 @@ from policy import (  # noqa: E402
     native_path_retention_bridge, replace,
 )
 
-DIGEST = "885787b892b5e2507c701f132ecbd45d2bad4bbb75157a19427087c16dadb833"
+VERSION = "1.7.0"
+DIGEST = "1a77268a1eee8cc08d4379f5ec1fb141ed801e8d3b002cd2eaa339505dcb0359"
 
 
 LEGACY_PATH_DISPATCH = "Path(evt @ PathEvent::RemoteStatus { .. }) => {"
@@ -51,7 +52,7 @@ def main():
     stream = next(p for p in lock["package"] if p["name"] == "futures-lite")
     if stream["version"] != "2.6.1" or stream["checksum"] != "f78e10609fe0e0b3f4157ffab1876319b5b0db102a2c60dc4626306dc46b44ad":
         raise ValueError("reviewed fixture StreamExt dependency changed")
-    entry = next(p for p in lock["package"] if p["name"] == "iroh" and p["version"] == "1.3.0")
+    entry = next(p for p in lock["package"] if p["name"] == "iroh" and p["version"] == VERSION)
     if args.archive.stat().st_size > 2 * 1024 * 1024:
         raise ValueError("reviewed iroh archive exceeds 2 MiB")
     if entry["checksum"] != DIGEST or hashlib.sha256(args.archive.read_bytes()).hexdigest() != DIGEST:
@@ -66,7 +67,7 @@ def main():
     source.mkdir()
     with tarfile.open(args.archive) as archive:
         archive.extractall(source, filter="data")
-    iroh = source / "iroh-1.3.0"
+    iroh = source / f"iroh-{VERSION}"
     listener_limits(iroh)
     connection_limit_bridge(iroh)
     joined_actor_shutdown(iroh)
@@ -175,7 +176,7 @@ def main():
         raise ValueError("pinned Tokio feature anchor changed")
     manifest = manifest.replace('    "net",\n', '    "net",\n    "fs",\n')
     manifest += '\n[dev-dependencies]\nfutures-lite = "=2.6.1"\n'
-    manifest += '\n[patch.crates-io]\niroh = { path = "../source/iroh-1.3.0" }\n'
+    manifest += f'\n[patch.crates-io]\niroh = {{ path = "../source/iroh-{VERSION}" }}\n'
     manifest += 'noq-proto = { path = "../noq-source" }\n'
     manifest += 'noq = { path = "../runtime-source" }\n'
     manifest += '\n[[bin]]\nname = "nat-peer"\npath = "tests/support/nat/main.rs"\n'
@@ -190,7 +191,7 @@ def main():
             continue
         if package["name"] not in ("iroh", "noq-proto", "noq"):
             continue
-        if package["version"] != "1.3.0" or package["name"] in replaced:
+        if package["version"] != VERSION or package["name"] in replaced:
             raise ValueError("unexpected patched package identity")
         blocks[index] = "\n".join(line for line in block.split("\n")
                                     if not line.startswith(("source = ", "checksum = ")))
