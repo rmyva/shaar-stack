@@ -187,7 +187,7 @@ class PreparationChecks(unittest.TestCase):
                                           "src/socket/remote_map/remote_state.rs", "src/socket/transports.rs",
                                           "src/socket/transports/ip.rs", "src/endpoint.rs")]
         before = [path.read_bytes() for path in paths]
-        self.assertEqual(before[2], Path(policy.__file__).with_name("actor_shutdown.rs").read_bytes())
+        self.assertEqual(before[2], Path(policy.__file__).parent.with_name("actor_shutdown.rs").read_bytes())
         with self.assertRaisesRegex(ValueError, "actor shutdown module already exists"):
             policy.joined_actor_shutdown(root)
         self.assertEqual([path.read_bytes() for path in paths], before)
@@ -252,7 +252,7 @@ class PreparationChecks(unittest.TestCase):
         self.assertEqual(endpoint.count(policy.PROTOCOL_CLOSE_DOC_NEW), 1)
         self.assertNotIn(policy.PROTOCOL_CLOSE_DOC_OLD, endpoint)
         self.assertIn("Native UDP sockets are explicitly closed even if endpoint or connection handles remain.", endpoint)
-        owned = Path(policy.__file__).with_name("actor_shutdown.rs").read_text(encoding="utf-8")
+        owned = Path(policy.__file__).parent.with_name("actor_shutdown.rs").read_text(encoding="utf-8")
         helper = owned.split("pub(crate) async fn wait_for_protocol_close(", 1)[1].split("\n}", 1)[0]
         self.assertIn("time::timeout(Duration::from_secs(3), observer)", helper)
         for forbidden in ("spawn", "abort", "JoinHandle", "wait_idle"):

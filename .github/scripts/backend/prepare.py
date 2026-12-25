@@ -76,7 +76,9 @@ def prepare(archives, lock_path, destination):
     provenance = {"version": VERSION, "archives": PACKAGES,
                   "patch_sha256": hashlib.sha256(Path(policy.__file__).read_bytes()).hexdigest(),
                   "patch_sources": {name: hashlib.sha256((Path(__file__).parent / name).read_bytes()).hexdigest()
-                                    for name in ("policy.py", "runtime.py", "actor_shutdown.rs",
+                                    for name in ("policy/__init__.py", "policy/budgets.py", "policy/common.py",
+                                                 "policy/native_path.py", "policy/payload.py",
+                                                 "policy/shutdown.py", "runtime.py", "actor_shutdown.rs",
                                                  "limits/ingress_budget.rs", "limits/proto_memory.py")},
                   "fixture_instrumentation": True,
                   "fixture_feature": runtime.NATIVE_GATE_FEATURE,

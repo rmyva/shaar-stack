@@ -1,0 +1,28 @@
+"""Reviewed Noq 1.3.0 payload policy; no fixture instrumentation."""
+from pathlib import Path
+
+from .budgets import connection_limit_bridge, datagrams, endpoint_capacity, listener_limits
+from .common import replace
+from .native_path import (
+    NATIVE_CID_EVENT, NATIVE_CID_FIRST, NATIVE_CID_READY, NATIVE_PATH_API, NATIVE_PRUNE_SURVIVOR,
+    NATIVE_PRUNE_SWAPS, NATIVE_RETENTION_FIELD, NATIVE_RETENTION_INITIAL, NATIVE_RETENTION_PROTO_API,
+    native_cid_events, native_path_bridge, native_path_retention, native_path_retention_bridge,
+    strip_native_path_retention,
+)
+from .payload import connection, forwarder, spaces, transport
+from .shutdown import (
+    NATIVE_SOCKET_HANDLE, NATIVE_SOCKET_HANDLES, PROTOCOL_CLOSE_DOC_NEW, PROTOCOL_CLOSE_DOC_OLD,
+    PROTOCOL_CLOSE_NEW, PROTOCOL_CLOSE_OLD, joined_actor_shutdown,
+)
+
+
+def apply(root: Path):
+    edits = {
+        "src/config/transport.rs": transport,
+        "src/connection/spaces.rs": spaces,
+        "src/connection/mod.rs": connection,
+        "src/connection/datagrams.rs": datagrams,
+    }
+    outputs = {name: edit((root / name).read_text(encoding="utf-8")) for name, edit in edits.items()}
+    for name, text in outputs.items():
+        (root / name).write_text(text, encoding="utf-8", newline="\n")

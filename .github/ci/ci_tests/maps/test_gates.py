@@ -42,7 +42,9 @@ class BackendGateTests(unittest.TestCase):
                   for path in (ROOT / ".github/probes/iroh-paths/gate").iterdir()
                   if path.suffix in {".py", ".rs"}]
         self.assertGreaterEqual(len(recipe), 5)
-        for path in recipe + [".github/scripts/backend/policy.py", ".github/probes/iroh-paths/Cargo.lock",
+        recipe += [".github/scripts/backend/policy/" + path.name
+                   for path in (ROOT / ".github/scripts/backend/policy").glob("*.py")]
+        for path in recipe + [".github/probes/iroh-paths/Cargo.lock",
                               ".github/probes/iroh-paths/ci/native_retention.sh", ".github/workflows/iroh-gate.yml"]:
             with self.subTest(path=path):
                 self.assertTrue(POLICY.select([path])["selection"]["backend"])

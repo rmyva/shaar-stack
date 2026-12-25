@@ -4,6 +4,12 @@ This directory owns the Noq 1.3.0 application-payload transformation and the
 minimal iroh 1.3.0 configuration forwarder. P03's isolated fixtures import the
 same functions, rather than maintaining a second production policy.
 
+The patches live in the `policy` package, one module per topic: `payload`
+(application-data eligibility and its forwarder), `budgets` (datagram queues,
+incoming data, connection capacity), `native_path`, `shutdown` and `common`.
+A new module must be listed in `prepare.py` and in `NOQ_RECIPE` of the
+native-graph projection.
+
 `prepare.py` consumes separately downloaded, reviewed archives and the pinned
 probe lock as **data**. It checks all three complete SHA256 values and lock identities
 before creating a fresh output directory, extracts each package separately with

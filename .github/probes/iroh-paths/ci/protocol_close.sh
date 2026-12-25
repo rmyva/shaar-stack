@@ -8,7 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
-policy = ast.parse(Path(".github/scripts/backend/policy.py").read_text(encoding="utf-8"))
+policy = ast.parse(Path(".github/scripts/backend/policy/shutdown.py").read_text(encoding="utf-8"))
 names = {"PROTOCOL_CLOSE_OLD", "PROTOCOL_CLOSE_NEW"}
 blocks = {node.targets[0].id: ast.literal_eval(node.value) for node in policy.body
           if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
