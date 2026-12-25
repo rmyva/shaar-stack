@@ -15,7 +15,7 @@ use crate::network::Limits;
 use crate::startup::StartupError;
 use crate::startup::resources::{SharedState, StageControls, Status, slot_lock};
 use crate::startup::tests::resources::{
-    BUDGET, identity, parse_server_config, plan_for, probe_claim_free, published_on_watch,
+    BUDGET, Wide, identity, parse_server_config, plan_for, probe_claim_free, published_on_watch,
     reserve_tcp_port, reserve_udp_port, server_config_text, start_listener, wait_admitted,
 };
 
@@ -30,8 +30,15 @@ struct Case {
 }
 
 /// A start whose only bootstrap entry is `bootstrap`; `pause` holds it after the bridge.
-async fn case(seed: u8, bootstrap: &str, pause: bool) -> Case {
-    let (transit, transit_port) = start_listener(seed.wrapping_add(1)).await;
+/// The key of a case and the key of its transit: wide seeds, because every one-byte seed
+/// is taken by another case of this test binary.
+fn seeds(case: u8) -> (Wide, Wide) {
+    (Wide(0xE5, case), Wide(0xE6, case))
+}
+
+async fn case(number: u8, bootstrap: &str, pause: bool) -> Case {
+    let (seed, transit_seed) = seeds(number);
+    let (transit, transit_port) = start_listener(transit_seed).await;
     let placeholder = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9);
     let text = server_config_text(
         SocketAddrV4::new(Ipv4Addr::LOCALHOST, reserve_udp_port()),
@@ -112,7 +119,7 @@ async fn up_to_the_bridge<T: std::fmt::Debug>(
 }
 
 /// Everything the start acquired is released.
-async fn assert_released(shared: &Arc<SharedState>, native: SocketAddr, seed: u8) {
+async fn assert_released(shared: &Arc<SharedState>, native: SocketAddr, case: u8) {
     {
         let slot = slot_lock(&shared.slot);
         assert!(slot.resources.as_ref().is_none_or(|resources| {
@@ -123,7 +130,7 @@ async fn assert_released(shared: &Arc<SharedState>, native: SocketAddr, seed: u8
         }));
     }
     drop(UdpSocket::bind(native).expect("the native port is free"));
-    probe_claim_free(seed, "a start without names").await;
+    probe_claim_free(seeds(case).0, "a start without names").await;
 }
 
 /// Acceptance 1 and 2; a cancelled waiter leaves the start waiting for a fresh resolution.
@@ -133,7 +140,7 @@ async fn native_and_ygg_start_before_the_names_and_mainline_uses_the_resolved_no
     let SocketAddr::V4(node) = peer.address else {
         panic!("the loopback Mainline peer binds IPv4");
     };
-    let mut case = case(0x61, "seed.invalid:6881", true).await;
+    let mut case = case(1, "seed.invalid:6881", true).await;
     let shared = Arc::clone(&case.start.shared);
     assert!(case.start.awaits_names());
 
@@ -177,7 +184,7 @@ async fn native_and_ygg_start_before_the_names_and_mainline_uses_the_resolved_no
 /// Acceptance 3.
 #[tokio::test]
 async fn a_failed_resolution_keeps_its_error_and_closes_what_was_started() {
-    let mut case = case(0x64, "seed.invalid:6881", true).await;
+    let mut case = case(2, "seed.invalid:6881", true).await;
     let shared = Arc::clone(&case.start.shared);
     let (answer, resolution) = held();
     let unnamed = {
@@ -196,7 +203,7 @@ async fn a_failed_resolution_keeps_its_error_and_closes_what_was_started() {
         unnamed.closed,
         "the close is joined before the error returns"
     );
-    assert_released(&shared, case.native, 0x64).await;
+    assert_released(&shared, case.native, 2).await;
     assert_eq!(
         case.start.shutdown().await,
         Err(StartupError::BootstrapUnresolved)
@@ -207,7 +214,7 @@ async fn a_failed_resolution_keeps_its_error_and_closes_what_was_started() {
 /// Acceptance 4: an explicit shutdown after the waiter was cancelled.
 #[tokio::test]
 async fn shutdown_during_the_resolution_closes_everything() {
-    let mut case = case(0x67, "seed.invalid:6881", true).await;
+    let mut case = case(3, "seed.invalid:6881", true).await;
     let shared = Arc::clone(&case.start.shared);
     {
         let (_answer, resolution) = held();
@@ -219,14 +226,14 @@ async fn shutdown_during_the_resolution_closes_everything() {
         .expect("shutdown does not wait for the names")
         .expect("clean shutdown");
     assert!(matches!(*shared.status_rx.borrow(), Status::Closed));
-    assert_released(&shared, case.native, 0x67).await;
+    assert_released(&shared, case.native, 3).await;
     case.transit.close().await.expect("transit closes");
 }
 
 /// Acceptance 4: the handle is dropped while the names are pending.
 #[tokio::test]
 async fn dropping_the_start_during_the_resolution_closes_everything() {
-    let mut case = case(0x6A, "seed.invalid:6881", true).await;
+    let mut case = case(4, "seed.invalid:6881", true).await;
     let shared = Arc::clone(&case.start.shared);
     let mut completion = case.start.completion_observer_for_tests();
     {
@@ -241,14 +248,14 @@ async fn dropping_the_start_during_the_resolution_closes_everything() {
         .expect("completion is published")
         .clone();
     assert_eq!(outcome, Some(Ok(())));
-    assert_released(&shared, case.native, 0x6A).await;
+    assert_released(&shared, case.native, 4).await;
     case.transit.close().await.expect("transit closes");
 }
 
 /// Acceptance 5.
 #[tokio::test]
 async fn numeric_bootstrap_entries_start_without_a_resolution() {
-    let mut case = case(0x6D, "127.0.0.1:9", false).await;
+    let mut case = case(5, "127.0.0.1:9", false).await;
     assert!(!case.start.awaits_names());
     let named = case
         .start

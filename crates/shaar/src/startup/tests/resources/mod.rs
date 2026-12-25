@@ -60,8 +60,34 @@ pub(in crate::startup) async fn published_on_watch(
 /// local identity, so the relay role conflict check passes).
 const RFC8032_PUB_HEX: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
 
-pub(in crate::startup) fn identity(seed_byte: u8) -> Identity {
-    Identity::from_seed([seed_byte; 32])
+pub(in crate::startup) fn identity(seed: impl Seed) -> Identity {
+    Identity::from_seed(seed.bytes())
+}
+
+/// The seed of a fixture key. Keys are claimed process-wide, so two cases that run at the
+/// same time must not share one.
+pub(in crate::startup) trait Seed: Copy {
+    fn bytes(self) -> [u8; 32];
+}
+
+impl Seed for u8 {
+    fn bytes(self) -> [u8; 32] {
+        [self; 32]
+    }
+}
+
+/// A seed of two different bytes, which no one-byte seed equals. The one-byte seeds are
+/// used up across the crate: a new case takes a wide one with a first byte of its own.
+#[derive(Clone, Copy)]
+pub(in crate::startup) struct Wide(pub(in crate::startup) u8, pub(in crate::startup) u8);
+
+impl Seed for Wide {
+    fn bytes(self) -> [u8; 32] {
+        assert_ne!(self.0, self.1, "a wide seed needs two different bytes");
+        let mut bytes = [self.0; 32];
+        bytes[16..].fill(self.1);
+        bytes
+    }
 }
 
 /// Real base58btc PeerId text for the pinned relay fixture key; never
@@ -223,12 +249,12 @@ pub(in crate::startup) async fn wait_admitted(
 /// Real loopback Yggdrasil transit core (distinct identity + listener), the
 /// `ygg_start_tests` listener pattern: dial-out-only service cores peer
 /// against it; nothing dials any public peer.
-pub(in crate::startup) async fn start_listener(seed_byte: u8) -> (YggTransport, u16) {
+pub(in crate::startup) async fn start_listener(seed: impl Seed) -> (YggTransport, u16) {
     for _ in 0..50 {
         let port = reserve_tcp_port();
         let uri = format!("tcp://127.0.0.1:{port}");
         let config = YggConfig {
-            seed: [seed_byte; 32],
+            seed: seed.bytes(),
             listen: vec![uri],
             peers: Vec::new(),
             allowed_public_keys: Vec::new(),
@@ -246,9 +272,9 @@ pub(in crate::startup) async fn start_listener(seed_byte: u8) -> (YggTransport, 
 /// Bounded key-claim release probe (the ygg_start_tests pattern): the
 /// dropped handle's socket teardown has no earlier observable, so the claim
 /// is observed with a bounded retry.
-pub(in crate::startup) async fn probe_claim_free(seed_byte: u8, who: &str) {
+pub(in crate::startup) async fn probe_claim_free(seed: impl Seed, who: &str) {
     let config = YggConfig {
-        seed: [seed_byte; 32],
+        seed: seed.bytes(),
         listen: Vec::new(),
         peers: Vec::new(),
         allowed_public_keys: Vec::new(),

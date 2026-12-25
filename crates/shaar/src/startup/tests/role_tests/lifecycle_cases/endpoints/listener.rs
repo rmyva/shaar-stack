@@ -19,6 +19,7 @@ use crate::{
     startup::{
         ClientRole, RoleOptions, StartupError,
         role::{RoleEvent, RoleEventLog},
+        tests::resources::Wide,
     },
 };
 
@@ -94,9 +95,10 @@ async fn occupied_composed_listener_retains_error_and_joins_owners_in_both_modes
     .expect("composed busy-listener error and joined cleanup complete within the bound");
 }
 
-const RETRY_CLIENT: u8 = 0xa9;
-const RETRY_TRANSIT: u8 = 0xaa;
-const RETRY_SERVICE: u8 = 0xab;
+// Wide seeds: every one-byte seed is taken by another case of this test binary.
+const RETRY_CLIENT: Wide = Wide(0xE7, 0x01);
+const RETRY_TRANSIT: Wide = Wide(0xE7, 0x02);
+const RETRY_SERVICE: Wide = Wide(0xE7, 0x03);
 
 /// Attempts that fail by their short deadline, with `pause` as the first and longest round pause.
 fn unreachable_options(pause: u64) -> RoleOptions {
