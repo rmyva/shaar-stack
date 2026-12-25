@@ -477,3 +477,44 @@ async fn a_held_lease_neither_blocks_follow_nor_closes_its_link_early() {
     drop(lease);
     assert_eq!(log(&rig.fallback).links_dropped, 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn new_rounds_give_a_never_connected_owner_a_full_budget_without_limit() {
+    let mut rig = rig(&[], &[], Mode::Signal, config());
+    for round in 1..=5_u64 {
+        assert_eq!(rig.owner.follow().await, Err(StandbyError::Exhausted));
+        assert_eq!(ms(rig.start), 15 * round);
+        assert_eq!(rig.native_dials().len() as u64, 3 * round);
+        rig.owner.new_round();
+        assert!(!rig.owner.native_exhausted());
+    }
+    assert_eq!(log(&rig.native).rounds, 5);
+    assert!(rig.fallback_dials().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_round_brings_a_lost_native_path_back() {
+    let script = [Dial::Up(Some(10)), Dial::Fail, Dial::Fail, Dial::Up(None)];
+    let mut rig = rig(&script, &[], Mode::Signal, config());
+    assert_eq!(rig.owner.follow().await, Ok(PathKind::Native));
+    assert_eq!(rig.owner.follow().await, Err(StandbyError::Exhausted));
+    rig.owner.new_round();
+    assert_eq!(rig.owner.follow().await, Ok(PathKind::Native));
+    assert_eq!(ms(rig.start), 25);
+    assert_eq!(kind(rig.owner.route()), Some(PathKind::Native));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_round_dials_the_standby_at_once_and_it_may_carry_payload() {
+    let fallback = [Dial::Fail, Dial::Up(None)];
+    let mut rig = rig(&[], &fallback, Mode::Standby, config());
+    assert_eq!(rig.owner.follow().await, Err(StandbyError::Unavailable));
+    rig.owner.new_round();
+    assert_eq!(rig.owner.follow().await, Ok(PathKind::Yggdrasil));
+    assert_eq!(
+        ms(rig.start),
+        15,
+        "the retry pause of the last round is gone"
+    );
+    assert_eq!(rig.fallback_dials(), [(0, 30), (15, 45)]);
+}

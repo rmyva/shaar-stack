@@ -1,4 +1,4 @@
-//! Composed client loop and retained route leases.
+//! Composed client loop, retained route leases and the joined close.
 
 #![forbid(unsafe_code)]
 
@@ -167,7 +167,24 @@ fn refuse_openings(
     }
 }
 
+/// Resolves at `at`; never without one. cancel-safe: YES — the instant is the caller's.
+async fn due(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 impl ClientRole {
+    /// The command-line Client's choice: a spent attempt budget starts a pause and then a new
+    /// round of attempts instead of ending the role with `Exhausted`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn retrying_after_exhaustion(mut self) -> Self {
+        self.rounds = Some(Rounds::new(self.options.policy));
+        self
+    }
+
     /// Installs the facade builder's in-memory address key for sealed address records.
     pub(crate) fn with_address_key(mut self, key: AddressKey) -> Self {
         self.address_key = Some(key);
@@ -199,6 +216,7 @@ pub(super) async fn run_parts(
     parts: &mut ClientParts,
     listen: Option<SocketAddr>,
     listening: &tokio::sync::watch::Sender<Option<SocketAddr>>,
+    mut rounds: Option<&mut Rounds>,
     shutdown: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
 ) -> Result<(), StartupError> {
     // The loop runs inside the role's own poll scope, so this is the role's context.
@@ -258,10 +276,15 @@ pub(super) async fn run_parts(
             emit(parts.events.as_ref(), RoleEvent::Admitted);
             parts.listener = Some(listener);
         }
+        let (resume_at, settle_at) = rounds.as_deref().map_or((None, None), |rounds| {
+            (rounds.resume_at(), rounds.settle_at())
+        });
+        // Between two rounds nothing is dialed and no local connection is kept.
+        let paused = resume_at.is_some();
         tokio::select! {
             biased;
             () = &mut *shutdown => break,
-            advanced = parts.owner.as_mut().expect("live parts retain the path owner").follow(&mut parts.lease) => match advanced {
+            advanced = parts.owner.as_mut().expect("live parts retain the path owner").follow(&mut parts.lease), if !paused => match advanced {
                 Ok(kind) => {
                     // The lease owns its `Arc<Session>`: switching routes never
                     // aborts in-flight forward workers.
@@ -271,6 +294,9 @@ pub(super) async fn run_parts(
                         .expect("live parts retain the path owner")
                         .route()
                         .map(|route| (kind, route));
+                    if let Some(rounds) = rounds.as_deref_mut() {
+                        rounds.routed();
+                    }
                     #[cfg(test)]
                     emit(parts.events.as_ref(), RoleEvent::RouteActive(kind));
                     #[cfg(test)]
@@ -290,25 +316,52 @@ pub(super) async fn run_parts(
                     parts.outcome = Some(error.clone());
                     return Err(error);
                 }
-                // Truthful exhaustion of the attempt budget.
-                Err(_) => {
-                    refuse_openings(&mut parts.openings, ForwardError::PathUnavailable);
-                    let error = StartupError::Exhausted;
-                    parts.outcome = Some(error.clone());
-                    return Err(error);
-                }
+                // Truthful exhaustion of the attempt budget: the end of a round, or of the role.
+                Err(_) => match rounds.as_deref_mut() {
+                    Some(rounds) => {
+                        parts.lease = None;
+                        observe::emit(rounds.pause());
+                        #[cfg(test)]
+                        emit(parts.events.as_ref(), RoleEvent::RoundPaused);
+                    }
+                    None => {
+                        refuse_openings(&mut parts.openings, ForwardError::PathUnavailable);
+                        let error = StartupError::Exhausted;
+                        parts.outcome = Some(error.clone());
+                        return Err(error);
+                    }
+                },
             },
+            () = due(resume_at), if paused => {
+                if let Some(rounds) = rounds.as_deref_mut() {
+                    rounds.resumed();
+                }
+                parts.owner.as_mut().expect("live parts retain the path owner").new_round();
+            }
+            () = due(settle_at), if settle_at.is_some() => {
+                if let Some(rounds) = rounds.as_deref_mut() {
+                    rounds.settled(parts.lease.is_some());
+                }
+            }
             ingress = next_ingress(
                 parts.listener.as_mut(),
                 &mut parts.openings,
             ),
-                if parts.lease.is_some() && parts.workers.len() < MAX_FORWARDS => {
+                if paused || (parts.lease.is_some() && parts.workers.len() < MAX_FORWARDS) => {
                 // A new stream may shorten the wait for the next direct attempt.
-                if matches!(ingress, Ingress::Tcp(Ok(_)) | Ingress::Tracked(Some(_))) {
+                if !paused && matches!(ingress, Ingress::Tcp(Ok(_)) | Ingress::Tracked(Some(_))) {
                     let owner = parts.owner.as_mut().expect("live parts retain the path owner");
                     owner.stream_opened();
                 }
                 match ingress {
+                    // No path until the next round: closed at once, so that none piles up.
+                    Ingress::Tcp(Ok((stream, _))) if paused => {
+                        accept_backoff.succeeded();
+                        drop(stream);
+                    }
+                    Ingress::Tracked(Some(reply)) if paused => {
+                        let _ = reply.send(Err(ForwardError::PathUnavailable));
+                    }
                     Ingress::Tcp(accepted) => match accepted {
                         Ok((stream, _)) => {
                             accept_backoff.succeeded();
@@ -383,6 +436,113 @@ pub(super) async fn run_parts(
         }
     }
     Ok(())
+}
+
+/// Owns forward drain, owner close, restore and canonical ordered resource close.
+/// Never closes a live endpoint itself.
+pub(super) async fn close_parts(mut parts: ClientParts) -> Result<(), StartupError> {
+    // Tracked-open ingress and its queued replies end before the ordered close.
+    parts.openings.take();
+    let mut first_error = parts.outcome.take();
+    // Abort+join workers; every worker emits its line, the first fatal error
+    // is kept; cancelled joins are self-induced shutdown.
+    parts.workers.abort_all();
+    while let Some(joined) = parts.workers.join_next().await {
+        match joined {
+            Ok((kind, outcome)) => {
+                observe::emit(observe::session_line(
+                    observe::Product::Client,
+                    observe::RoutePath::from_kind(kind),
+                    observe::SessionOutcome::of_worker(&outcome),
+                ));
+                if matches!(outcome, Err(ForwardError::TaskFailure)) {
+                    first_error.get_or_insert(StartupError::Close {
+                        stage: "forward-drain",
+                    });
+                }
+            }
+            Err(join_error) if !join_error.is_cancelled() => {
+                first_error.get_or_insert(StartupError::Close {
+                    stage: "forward-drain",
+                });
+            }
+            Err(_) => {}
+        }
+    }
+    // Joins both dialer sides; `drop(owner)` releases the dialers and their Arc clones before the exclusive unwraps.
+    if let Some(mut owner) = parts.owner.take() {
+        if owner.close().await.is_err() {
+            first_error.get_or_insert(StartupError::Close {
+                stage: "path-owner",
+            });
+        }
+        drop(owner);
+    }
+    // Delete the router mapping of the endpoint's port, within the keeper's short bound.
+    if let Some(keeper) = parts.mapping.take() {
+        keeper.stop().await;
+    }
+    // Restore as OWNED values; unwraps succeed on the normal two-Arc path, failure is a pending orphan.
+    let endpoint = match parts.native.take() {
+        Some(arc) => match Arc::try_unwrap(arc) {
+            Ok(endpoint) => Some(endpoint),
+            Err(arc) => {
+                parts.resources.record_orphan_native(arc);
+                first_error.get_or_insert(StartupError::Close {
+                    stage: "native-close",
+                });
+                None
+            }
+        },
+        None => None,
+    };
+    let payload = match parts.payload.take() {
+        Some((arc, pump)) => match Arc::try_unwrap(arc) {
+            Ok(ygg) => Some((ygg, pump)),
+            Err(arc) => {
+                parts.resources.record_orphan_ygg((arc, pump));
+                first_error.get_or_insert(StartupError::Close { stage: "ygg-close" });
+                None
+            }
+        },
+        None => None,
+    };
+    parts.resources.restore_live_owners(endpoint, payload);
+    // Canonical composition close: watcher stop + publication withdraw +
+    // Mainline close before native endpoint close, payload before bridge.
+    // An incomplete attempt keeps routes owned by `parts.start`; this SAME
+    // continuation retries every second until terminal, so a cancelled
+    // waiter resumes the same operation and the phase terminalizes only
+    // when cleanup finishes.
+    loop {
+        let result = parts.start.shutdown().await;
+        match result {
+            Ok(()) => {
+                parts.joined = true;
+                return match first_error {
+                    Some(error) => Err(error),
+                    None => Ok(()),
+                };
+            }
+            Err(error) => {
+                if parts.start.shutdown_pending() {
+                    // Incomplete: retain the first error truthfully and retry;
+                    // joined completion has NOT happened yet.
+                    first_error.get_or_insert(error);
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    continue;
+                }
+                // Terminal: cleanup finished, possibly with a recorded
+                // persistent close error.
+                parts.joined = true;
+                first_error.get_or_insert(error);
+                return match first_error {
+                    Some(error) => Err(error),
+                    None => Ok(()),
+                };
+            }
+        }
+    }
 }
 
 #[cfg(test)]

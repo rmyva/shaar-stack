@@ -415,6 +415,8 @@ pub(crate) trait ErasedClientOwner {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<PathKind, StandbyError>> + 'a>>;
     /// [`StandbyOwner::stream_opened`].
     fn stream_opened(&mut self);
+    /// [`StandbyOwner::new_round`].
+    fn new_round(&mut self);
     /// A lease on the active route, erased into a shared handle.
     fn route(&self) -> Option<std::sync::Arc<dyn RouteLink>>;
     /// Joined close of both dial sides; the native dialer releases its owned
@@ -446,6 +448,10 @@ where
 
     fn stream_opened(&mut self) {
         StandbyOwner::stream_opened(self);
+    }
+
+    fn new_round(&mut self) {
+        StandbyOwner::new_round(self);
     }
 
     fn route(&self) -> Option<std::sync::Arc<dyn RouteLink>> {

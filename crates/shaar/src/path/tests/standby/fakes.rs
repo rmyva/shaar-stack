@@ -40,6 +40,8 @@ pub(super) struct Log {
     pub(super) links_dropped: usize,
     /// Successful `close` calls.
     pub(super) closed: usize,
+    /// `new_round` calls.
+    pub(super) rounds: usize,
 }
 
 pub(super) type Shared = Arc<Mutex<Log>>;
@@ -210,6 +212,10 @@ impl Dialer for FakeDial {
         let ended = self.offset(Instant::now());
         lock(&self.shared).completed.push((ended, result.is_ok()));
         result
+    }
+
+    fn new_round(&mut self) {
+        lock(&self.shared).rounds += 1;
     }
 
     fn informed(&self) -> bool {

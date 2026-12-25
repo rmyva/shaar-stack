@@ -49,7 +49,7 @@ use crate::network::signaling::punch;
 use crate::network::{
     ForwardError, ForwardStats, Limits, LocalForward, ServiceStream, SignaledEndpoint, YggEndpoint,
 };
-use crate::path::{Mode, PathKind, StandbyError, StandbyOwner};
+use crate::path::{Mode, PathKind, Rounds, StandbyError, StandbyOwner};
 use crate::startup::StartupError;
 use crate::startup::preflight::preflight_client;
 use crate::startup::preflight::resolve::resolve_for_role;
@@ -61,7 +61,7 @@ pub(in crate::startup) mod run_loop;
 pub(super) mod spray;
 #[cfg(test)]
 mod spray_tests;
-use run_loop::run_parts;
+use run_loop::{close_parts, run_parts};
 
 use crate::startup::role::dialers::{
     ErasedClientOwner, MissingYggDialer, NativeDialer, RouteLink, YggDialer,
@@ -189,6 +189,8 @@ pub struct ClientRole {
     address_key: Option<AddressKey>,
     /// Whether the run loop listens for local TCP connections.
     listener: bool,
+    /// `Some` when a spent attempt budget starts a new round instead of ending the role.
+    rounds: Option<Rounds>,
     phase: ClientPhase,
 }
 
@@ -247,6 +249,7 @@ impl ClientRole {
             listening: tokio::sync::watch::channel(None).0,
             address_key: None,
             listener: true,
+            rounds: None,
             phase: ClientPhase::New,
         })
     }
@@ -523,7 +526,8 @@ impl ClientRole {
         if parts.openings.is_none() {
             parts.openings = openings;
         }
-        run_parts(parts, listen, &self.listening, shutdown).await
+        let rounds = self.rounds.as_mut();
+        run_parts(parts, listen, &self.listening, rounds, shutdown).await
     }
 
     /// Resumable joined shutdown.
@@ -582,113 +586,6 @@ impl ClientRole {
             result
         } else {
             unreachable!("await_closing is only called on Closing")
-        }
-    }
-}
-
-/// Owns forward drain, owner close, restore and canonical ordered resource close.
-/// Never closes a live endpoint itself.
-async fn close_parts(mut parts: ClientParts) -> Result<(), StartupError> {
-    // Tracked-open ingress and its queued replies end before the ordered close.
-    parts.openings.take();
-    let mut first_error = parts.outcome.take();
-    // Abort+join workers; every worker emits its line, the first fatal error
-    // is kept; cancelled joins are self-induced shutdown.
-    parts.workers.abort_all();
-    while let Some(joined) = parts.workers.join_next().await {
-        match joined {
-            Ok((kind, outcome)) => {
-                observe::emit(observe::session_line(
-                    observe::Product::Client,
-                    observe::RoutePath::from_kind(kind),
-                    observe::SessionOutcome::of_worker(&outcome),
-                ));
-                if matches!(outcome, Err(ForwardError::TaskFailure)) {
-                    first_error.get_or_insert(StartupError::Close {
-                        stage: "forward-drain",
-                    });
-                }
-            }
-            Err(join_error) if !join_error.is_cancelled() => {
-                first_error.get_or_insert(StartupError::Close {
-                    stage: "forward-drain",
-                });
-            }
-            Err(_) => {}
-        }
-    }
-    // Joins both dialer sides; `drop(owner)` releases the dialers and their Arc clones before the exclusive unwraps.
-    if let Some(mut owner) = parts.owner.take() {
-        if owner.close().await.is_err() {
-            first_error.get_or_insert(StartupError::Close {
-                stage: "path-owner",
-            });
-        }
-        drop(owner);
-    }
-    // Delete the router mapping of the endpoint's port, within the keeper's short bound.
-    if let Some(keeper) = parts.mapping.take() {
-        keeper.stop().await;
-    }
-    // Restore as OWNED values; unwraps succeed on the normal two-Arc path, failure is a pending orphan.
-    let endpoint = match parts.native.take() {
-        Some(arc) => match Arc::try_unwrap(arc) {
-            Ok(endpoint) => Some(endpoint),
-            Err(arc) => {
-                parts.resources.record_orphan_native(arc);
-                first_error.get_or_insert(StartupError::Close {
-                    stage: "native-close",
-                });
-                None
-            }
-        },
-        None => None,
-    };
-    let payload = match parts.payload.take() {
-        Some((arc, pump)) => match Arc::try_unwrap(arc) {
-            Ok(ygg) => Some((ygg, pump)),
-            Err(arc) => {
-                parts.resources.record_orphan_ygg((arc, pump));
-                first_error.get_or_insert(StartupError::Close { stage: "ygg-close" });
-                None
-            }
-        },
-        None => None,
-    };
-    parts.resources.restore_live_owners(endpoint, payload);
-    // Canonical composition close: watcher stop + publication withdraw +
-    // Mainline close before native endpoint close, payload before bridge.
-    // An incomplete attempt keeps routes owned by `parts.start`; this SAME
-    // continuation retries every second until terminal, so a cancelled
-    // waiter resumes the same operation and the phase terminalizes only
-    // when cleanup finishes.
-    loop {
-        let result = parts.start.shutdown().await;
-        match result {
-            Ok(()) => {
-                parts.joined = true;
-                return match first_error {
-                    Some(error) => Err(error),
-                    None => Ok(()),
-                };
-            }
-            Err(error) => {
-                if parts.start.shutdown_pending() {
-                    // Incomplete: retain the first error truthfully and retry;
-                    // joined completion has NOT happened yet.
-                    first_error.get_or_insert(error);
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    continue;
-                }
-                // Terminal: cleanup finished, possibly with a recorded
-                // persistent close error.
-                parts.joined = true;
-                first_error.get_or_insert(error);
-                return match first_error {
-                    Some(error) => Err(error),
-                    None => Ok(()),
-                };
-            }
         }
     }
 }
