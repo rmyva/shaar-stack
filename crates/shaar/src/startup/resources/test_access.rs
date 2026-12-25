@@ -1,4 +1,5 @@
 //! Test-only access to retained production resources and genuine lifecycle barriers.
+use super::start::StartOptions;
 use super::{
     Maintenance, PublicationStatus, RuntimeError, RuntimeOwner, SharedResources,
     SharedResourcesStart, SignaledEndpoint, slot_lock,
@@ -159,6 +160,8 @@ impl SharedResources {
             owner_commands: None,
             task: None,
             outcome: None,
+            names: None,
+            names_failure: None,
         }
     }
 
@@ -458,7 +461,13 @@ impl SharedResourcesStart {
         limits: Limits,
     ) -> Self {
         Self::start_seamed(
-            identity, plan, limits, true, false, false, None, false, None,
+            identity,
+            plan,
+            limits,
+            StartOptions {
+                payload_fault: true,
+                ..StartOptions::default()
+            },
         )
     }
 
@@ -468,7 +477,13 @@ impl SharedResourcesStart {
         limits: Limits,
     ) -> Self {
         Self::start_seamed(
-            identity, plan, limits, false, false, false, None, true, None,
+            identity,
+            plan,
+            limits,
+            StartOptions {
+                withheld: true,
+                ..StartOptions::default()
+            },
         )
     }
 
@@ -478,7 +493,13 @@ impl SharedResourcesStart {
         limits: Limits,
     ) -> Self {
         Self::start_seamed(
-            identity, plan, limits, false, true, false, None, false, None,
+            identity,
+            plan,
+            limits,
+            StartOptions {
+                cleanup_hold: true,
+                ..StartOptions::default()
+            },
         )
     }
 
@@ -537,12 +558,11 @@ impl SharedResourcesStart {
                 identity,
                 plan,
                 limits,
-                false,
-                cleanup_hold,
-                false,
-                None,
-                false,
-                Some(gates),
+                StartOptions {
+                    cleanup_hold,
+                    gates: Some(gates),
+                    ..StartOptions::default()
+                },
             ),
             controls,
         )
@@ -571,16 +591,16 @@ impl SharedResourcesStart {
                 identity,
                 plan,
                 limits,
-                false,
-                cleanup_hold,
-                shared_admission,
-                None,
-                false,
-                Some(StageGates {
-                    after_bridge: after_bridge_gate,
-                    after_native_close: None,
-                    native_bind: None,
-                }),
+                StartOptions {
+                    shared_admission,
+                    cleanup_hold,
+                    gates: Some(StageGates {
+                        after_bridge: after_bridge_gate,
+                        after_native_close: None,
+                        native_bind: None,
+                    }),
+                    ..StartOptions::default()
+                },
             ),
             controls,
         )

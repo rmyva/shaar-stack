@@ -258,10 +258,6 @@ impl ClientRole {
     pub async fn start(&mut self) -> Result<(), StartupError> {
         // Preflight runs before taking the phase; `start_shared` copies what the owner task needs.
         if matches!(self.phase, ClientPhase::New) {
-            // Cancel-safe: the phase stays `New` until the lookup completes.
-            if let Some(network) = resolve_for_role("client", self.config.network()).await? {
-                self.config.set_network(network);
-            }
             let start = {
                 let service_key = PublicKey::from_bytes(self.config.server_key_bytes())
                     .map_err(|_| StartupError::InvalidPolicy)?;
@@ -299,16 +295,28 @@ impl ClientRole {
     /// Waits for admission, builds the live parts; a seed error enters the
     /// joined `Closing` rollback with its truthful first error.
     async fn resume_start(&mut self) -> Result<(), StartupError> {
-        // cancel-safe watch loop; the start handle stays in the phase.
-        let waited = match &mut self.phase {
-            ClientPhase::Starting(start) => start.wait().await,
-            _ => unreachable!("resume_start is only called on Starting"),
+        let ClientPhase::Starting(start) = &mut self.phase else {
+            unreachable!("resume_start is only called on Starting")
         };
-        let resources = match waited {
-            Ok(resources) => resources,
-            // The start handle was never removed: a retry resumes truthfully.
-            Err(error) => return Err(error),
+        // Cancel-safe: the config keeps its host names until the resolution succeeds.
+        let resolution = resolve_for_role("client", self.config.network());
+        let named = start.name_bootstrap(resolution).await;
+        match named {
+            Ok(Some(network)) => self.config.set_network(network),
+            Ok(None) => {}
+            Err(unnamed) => {
+                // A joined failure lets the next call resolve again.
+                if unnamed.closed {
+                    self.phase = ClientPhase::New;
+                }
+                return Err(unnamed.error);
+            }
+        }
+        let ClientPhase::Starting(start) = &mut self.phase else {
+            unreachable!("still starting")
         };
+        // cancel-safe watch loop; a failed wait keeps the start handle for a retry.
+        let resources = start.wait().await?;
         // Fallible validation keeps the phase `Starting`: the `?` retains the
         // start handle; later steps are infallible or seed the parts outcome.
         let service_key = PublicKey::from_bytes(self.config.server_key_bytes())

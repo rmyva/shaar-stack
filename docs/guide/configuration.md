@@ -115,8 +115,10 @@ in the system stage keeps its downgrade marker, unanswered):
 
 `shaar: bootstrap-dns-given-up stage=<encrypted|system> role=<role>`
 
-The DHT may therefore begin with a single bootstrap node. Direct socket, Yggdrasil and the other
-parts of the role still start after the resolution.
+The DHT may therefore begin with a single bootstrap node. The direct socket and Yggdrasil do not
+wait for the resolution: they start while the names are pending. The DHT starts when it ends, and the
+role is ready only after that, so no dial or publication happens earlier. A failed resolution closes
+what was started before the start returns its error.
 
 When no name resolves and there is no numeric entry, `auto` and `system` start the DHT from up to
 four nodes of the warm cache (`dht-warm-v1.ktav` in the data directory: public addresses verified
