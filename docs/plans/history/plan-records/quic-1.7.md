@@ -79,3 +79,27 @@ once; a queued slice is backed by its own allocation only.
 The recipes and their tests (four lanes: payload, runtime, iroh, DNS), then one commit that moves the
 manifests, the lock, the digests, the notices and the guards, then full CI, the backend gate, the
 controlled network and a series on the phone with both ends on 1.7.
+
+## 5. State on 2026-12-25 and what is open
+
+Done, not compiled: the four recipe lanes (the backend recipe applies to the real 1.7.0 archives), the
+manifests, the preparation of the sources, the simple version and digest moves of the guards, five tests
+that build their session before the clock is paused. simple-dns moves to 0.13.1 with `parse_exact`
+ported, n0-dns-resolver to 0.1.2, so that one simple-dns stays. Archives of all twelve crates are
+verified and older than seven days (table in the commit history of this file's branch).
+
+Open, in this order:
+
+1. The lock files: `cargo update -p n0-dns-resolver --precise 0.1.2` for the probe manifest, then the
+   sources prepared afresh, then the same for the root; every new entry is checked against the
+   quarantine. The lint lock of the scratch tools follows.
+2. The compiler: `lint-backend.sh` for the recipe, then clippy of the workspace.
+3. The digests that depend on the result: the text `PENDING_` marks each one (prepared trees and manifests
+   of iroh, noq and noq-proto, the backend recipe, both lock files, `protocol_close.sh`).
+4. The comparison of the dependency graph with its control (`.github/probes/native-graph`): the control
+   stays on 1.3.0 and can no longer be prepared from the archives of the candidate. It needs its own
+   1.3.0 archives, its iroh-dns recipe taken from a pinned revision, and a third reviewed set (U3) written
+   from the receipts of a CI `resolve` and `verify` on both systems. If the owner replaces this proof by a
+   short list (open question 6 of the audit), this step is not needed.
+5. Licence notices and the inventory (`docs/legal`), generated.
+6. Full CI, the backend gate, the controlled network, a phone series with both ends on 1.7.
