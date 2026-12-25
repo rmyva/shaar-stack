@@ -1,6 +1,6 @@
 # Copyright 2026 PHPCraftdream
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Source-owned API edits for pinned iroh-dns 1.3.0."""
+"""Source-owned API edits for pinned iroh-dns 1.7.0."""
 from __future__ import annotations
 
 import hashlib
@@ -9,8 +9,8 @@ import re
 import tarfile
 import tomllib
 
-ARCHIVE_SHA256 = "80276761b56e904e26ea71d0863beef0bb8d5ab6b639cbd1338e4b615209e3a1"
-PACKAGE = "iroh-dns-1.3.0"
+ARCHIVE_SHA256 = "1659d8230cca099eab268c83c681249f7c7d982574c4c8dbc8745ef02c9f858a"
+PACKAGE = "iroh-dns-1.7.0"
 HERE = Path(__file__).resolve().parent
 MAX_ARCHIVE = 16 * 1024 * 1024
 MAX_ENTRIES = 2048
@@ -102,7 +102,7 @@ def verify_prepared(files: dict[str, bytes], changed: dict[str, bytes], archive:
 def validate(files: dict[str, bytes]) -> None:
     package = tomllib.loads(files["Cargo.toml"].decode("utf-8"))["package"]
     if (package.get("name"), package.get("version"), package.get("license")) != (
-            "iroh-dns", "1.3.0", "MIT OR Apache-2.0"):
+            "iroh-dns", "1.7.0", "MIT OR Apache-2.0"):
         raise ValueError("unexpected upstream package identity/license")
 
 

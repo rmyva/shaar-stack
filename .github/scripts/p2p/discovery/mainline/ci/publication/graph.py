@@ -102,7 +102,7 @@ def normalize_metadata(metadata: dict, simple_root: str) -> dict:
         source = package.get("source")
         if key == ("simple-dns", "0.12.0"):
             source = "simple-dns-source-substitution"
-        elif key == ("iroh-dns", "1.3.0"):
+        elif key == ("iroh-dns", "1.7.0"):
             if source is not None or Path(package["manifest_path"]).resolve() != Path(metadata["workspace_root"], "Cargo.toml").resolve():
                 raise ValueError("iroh-dns root package identity/manifest mismatch")
         elif source is None:
@@ -138,9 +138,9 @@ def compare_metadata(baseline: dict, candidate: dict, simple_root: str) -> dict:
         raise ValueError("baseline/candidate iroh-dns root identity differs")
     roots = [(metadata, next((p for p in metadata.get("packages", []) if p.get("id") == metadata["resolve"]["root"]), {}))
              for metadata in (baseline, candidate)]
-    if any((package.get("name"), package.get("version"), package.get("source")) != ("iroh-dns", "1.3.0", None)
+    if any((package.get("name"), package.get("version"), package.get("source")) != ("iroh-dns", "1.7.0", None)
            for _, package in roots):
-        raise ValueError("baseline/candidate root must be iroh-dns 1.3.0")
+        raise ValueError("baseline/candidate root must be iroh-dns 1.7.0")
     if Path(roots[0][1].get("manifest_path", "")).resolve() != Path(roots[1][1].get("manifest_path", "")).resolve():
         raise ValueError("baseline/candidate iroh-dns root manifests differ")
     left = normalize_metadata(baseline, simple_root)

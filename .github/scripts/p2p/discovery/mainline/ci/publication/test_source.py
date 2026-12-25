@@ -87,7 +87,7 @@ class RecipeIntegrity(unittest.TestCase):
         root_path = str(Path("workspace/Cargo.toml").resolve())
         simple_path = str(Path("simple/Cargo.toml").resolve())
         baseline = {"workspace_root": "workspace", "packages": [
-            {"id": "root", "name": "iroh-dns", "version": "1.3.0", "source": None, "manifest_path": root_path},
+            {"id": "root", "name": "iroh-dns", "version": "1.7.0", "source": None, "manifest_path": root_path},
             {"id": "dns", "name": "simple-dns", "version": "0.12.0", "source": graph.REGISTRY, "manifest_path": "registry/Cargo.toml"},
             {"id": "dep", "name": "dep", "version": "1.0.0", "source": graph.REGISTRY, "manifest_path": "registry/dep/Cargo.toml"}],
             "resolve": {"root": "root", "nodes": [
