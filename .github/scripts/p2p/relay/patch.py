@@ -2,6 +2,23 @@
 from .handler_patch import replace, section, patch as patch_handler
 
 
+def behaviour(text):
+    return replace(text, """                    // Deny if it exceeds `max_reservations`.
+                    || self
+                        .connections
+                        .values()
+                        .map(|cs|  cs.values().filter(|status| status.is_active()).count())
+                        .sum::<usize>()
+                        >= self.config.max_reservations""", """                    // Deny if it is a new reservation and exceeds `max_reservations`.
+                    || (!renewed
+                        && self
+                            .connections
+                            .values()
+                            .map(|cs|  cs.values().filter(|status| status.is_active()).count())
+                            .sum::<usize>()
+                            >= self.config.max_reservations)""")
+
+
 def transport(text):
     text = replace(text, "use crate::{", "use crate::operation_gate::{OperationCapability as Operation, OperationFactory, OperationKind, CancelOnDrop};\n\nuse crate::{")
     text = replace(text, "pub struct Transport {", "pub struct Transport {\n    pub(super) operation_factory: Option<OperationFactory>,")

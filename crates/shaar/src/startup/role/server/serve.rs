@@ -496,6 +496,11 @@ impl ServerRole {
         if parts.bindings_task.is_none() {
             parts.bindings_task = server_close::follow_payload_table(parts);
         }
+        // Watch the pinned relay reservation while the role runs so a lost
+        // reservation is logged and reserved again; joined close stops it first.
+        if parts.relay_watch.is_none() {
+            parts.relay_watch = server_close::watch_relay_reservation(parts);
+        }
         let budget = parts.budget.clone();
         // The single ingress provenance of this Server: its local key, the
         // exact bound pool the sessions are served through, the live

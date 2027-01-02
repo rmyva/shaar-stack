@@ -38,7 +38,7 @@ pub(in crate::startup::role) use held::{
     state_of,
 };
 pub(crate) use lane::{LaneAddresses, LaneDial, LaneYgg, PhaseRefusals, Refreshes};
-pub(in crate::startup::role) use relay::{negotiated, reserve_once};
+pub(in crate::startup::role) use relay::negotiated;
 pub(in crate::startup) use trial::{LaneOffers, LaneTrials, TrialKit};
 
 /// The native socket a `NativeDialer` works over: the Client's own endpoint, or the dial
@@ -492,8 +492,8 @@ pub(crate) trait ErasedClientOwner {
         &'a mut self,
         reason: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ConnectionActionError>> + 'a>>;
-    /// Joined close of both dial sides; the native dialer releases its owned
-    /// relay lease here. cancel-safe: YES — resumable by another call.
+    /// Joined close of both dial sides; the native dialer closes its pending work here.
+    /// cancel-safe: YES — resumable by another call.
     fn close(
         &mut self,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), DialError>> + '_>>;

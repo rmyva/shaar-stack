@@ -44,3 +44,17 @@ class OperationSourceChecks(unittest.TestCase):
         for source in ("missing", "anchor anchor"):
             with self.assertRaisesRegex(ValueError, "anchor changed"):
                 replace(source, "anchor", "replacement")
+
+    def test_full_relay_accepts_renewals_and_records_the_prepared_behaviour(self):
+        root = self.source()
+        receipt = json.loads((root.parent / "provenance.json").read_text(encoding="utf-8"))
+        source = (root / "src/behaviour.rs").read_bytes()
+        self.assertEqual(
+            hashlib.sha256(source).hexdigest(),
+            receipt["prepared_source_sha256"]["behaviour.rs"],
+        )
+        text = source.decode("utf-8")
+        self.assertIn("|| (!renewed\n", text)
+        self.assertIn(">= self.config.max_reservations)", text)
+        with self.assertRaisesRegex(ValueError, "anchor changed"):
+            patch.behaviour("anchor")

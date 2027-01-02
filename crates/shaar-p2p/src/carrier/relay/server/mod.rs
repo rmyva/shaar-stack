@@ -97,15 +97,19 @@ const MAX_RESERVATION_SECONDS: u64 = 86_400;
 
 impl From<Config> for relay::Config {
     fn from(value: Config) -> Self {
+        // Named callers are bounded by places, the per-peer reservation limit and
+        // the circuit limits. The library's token buckets would end a reservation
+        // on its normal lease renewal, so both rate limiter lists stay empty.
         Self {
             max_reservations: value.max_reservations,
             max_reservations_per_peer: value.max_reservations_per_peer.saturating_sub(1),
             reservation_duration: value.reservation_duration,
+            reservation_rate_limiters: Vec::new(),
             max_circuits: value.max_circuits,
             max_circuits_per_peer: value.max_circuits_per_source.saturating_sub(1),
             max_circuit_duration: value.max_circuit_duration,
             max_circuit_bytes: value.max_circuit_bytes,
-            ..relay::Config::default()
+            circuit_src_rate_limiters: Vec::new(),
         }
     }
 }
@@ -633,3 +637,16 @@ mod listener_outcomes;
 #[cfg(test)]
 #[path = "../tests/budget.rs"]
 mod budget;
+
+#[cfg(test)]
+mod limiter_tests {
+    use super::*;
+
+    /// The library's default buckets end a reservation that is renewed on its normal lease.
+    #[test]
+    fn the_relay_keeps_no_rate_limiter_of_the_library() {
+        let config = relay::Config::from(Config::default());
+        assert!(config.reservation_rate_limiters.is_empty());
+        assert!(config.circuit_src_rate_limiters.is_empty());
+    }
+}

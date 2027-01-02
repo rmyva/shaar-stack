@@ -344,6 +344,32 @@ impl ServerRole {
         }
     }
 
+    /// Test-only clone of the pinned relay reservation watch, when the role
+    /// holds a relay operations handle.
+    #[cfg(test)]
+    pub(crate) fn relay_leases_for_tests(
+        &self,
+    ) -> Option<tokio::sync::watch::Receiver<Vec<shaar_p2p::RelayLease>>> {
+        match &self.phase {
+            ServerPhase::Admitted(parts) | ServerPhase::Live(parts) => {
+                parts.relay_ops.as_ref().map(|ops| ops.leases())
+            }
+            _ => None,
+        }
+    }
+
+    /// Test-only observation of the relay renewal watch task: `Some(true)`
+    /// while it is still running, `Some(false)` once finished.
+    #[cfg(test)]
+    pub(crate) fn relay_watch_active_for_tests(&self) -> Option<bool> {
+        match &self.phase {
+            ServerPhase::Admitted(parts) | ServerPhase::Live(parts) => {
+                parts.relay_watch.as_ref().map(|task| !task.is_finished())
+            }
+            _ => None,
+        }
+    }
+
     /// Test-only Mainline cleanup hold over the retained composition.
     #[cfg(test)]
     pub(crate) fn mainline_cleanup_hold_for_tests(&self) -> Result<n0_mainline::CleanupHold, ()> {
