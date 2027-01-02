@@ -258,6 +258,7 @@ PROOFS = (
     (".github/ci/", "ci_policy"),
     (".github/workflows/ci.yml", "ci_policy"),
     (".github/workflows/sdk-lock.yml", "ci_policy"),
+    (".github/workflows/iroh-paths.yml", "ci_policy"),
     (".github/workflows/platform-build.yml", "ci_policy"),
     # The merged gate workflow owning both the iroh bridge and noq backend jobs.
     (".github/workflows/iroh-gate.yml", "ci_policy"),
