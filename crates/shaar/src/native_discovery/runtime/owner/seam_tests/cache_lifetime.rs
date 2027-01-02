@@ -3,12 +3,13 @@
 #![forbid(unsafe_code)]
 
 use super::super::tests::fixture::CapturedPut;
-use super::super::to_mutable;
+use super::super::{endpoint_key, to_mutable};
 use super::RuntimeError;
 use super::{WALL, capture_get, record, record_at, resolve, setup};
+use crate::identity::Identity;
 use crate::native_discovery::policy::RecordError;
 use crate::native_discovery::runtime::owner::resolver::ResolveError;
-use crate::native_discovery::runtime::publisher::SignedSnapshot;
+use crate::native_discovery::runtime::publisher::{PublisherState, SignedSnapshot};
 use iroh_base::{EndpointId, TransportAddr};
 use n0_mainline::MutableItem;
 use std::net::SocketAddr;
@@ -410,4 +411,203 @@ async fn sixty_four_lifetime_slots_survive_expiry_conflict_and_lower_replay() {
         .close()
         .await
         .expect("actual joins after the slot exercises");
+}
+
+fn cohort_seed(prefix: [u8; 2], tag: u8) -> [u8; 32] {
+    let mut seed = [0u8; 32];
+    seed[..2].copy_from_slice(&prefix);
+    seed[2] = tag;
+    seed
+}
+
+fn record_for_seed(seed: [u8; 32], sequence: i64) -> MutableItem {
+    let identity = Identity::from_seed(seed);
+    let mut publisher = PublisherState::new(endpoint_key(&identity).expect("key"));
+    let sample = crate::native_discovery::runtime::clock::ClockSample {
+        wall_us: sequence,
+        monotonic_before_us: 0,
+        monotonic_after_us: 0,
+    };
+    let (_, signed) = publisher
+        .replace(
+            &identity,
+            &[TransportAddr::Ip(
+                "127.0.0.1:9001".parse().expect("address"),
+            )],
+            sample,
+        )
+        .expect("upstream signed record");
+    to_mutable(&signed.expect("signed snapshot")).expect("typed item")
+}
+
+async fn resolve_empty(
+    owner: &mut super::super::RuntimeOwner,
+    peer: &mut super::super::tests::fixture::LoopbackPeer,
+    key: EndpointId,
+) -> Result<super::super::resolver::ResolvedAddresses, RuntimeError> {
+    let target = MutableItem::target_from_key(key.as_bytes(), None);
+    let mut request = Box::pin(owner.resolve_until(key, Instant::now() + Duration::from_secs(10)));
+    let served = std::cell::Cell::new(0_u32);
+    async fn empty_server(
+        peer: &mut super::super::tests::fixture::LoopbackPeer,
+        target: n0_mainline::Id,
+        served: &std::cell::Cell<u32>,
+    ) {
+        loop {
+            let (source, transaction) = peer.capture_get(target).await;
+            served.set(served.get() + 1);
+            peer.reply_empty_get(source, &transaction).await;
+        }
+    }
+    let empty = tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::select! {
+            result = &mut request => result,
+            _ = empty_server(peer, target, &served) => unreachable!("serve until completion"),
+        }
+    })
+    .await
+    .expect("bounded empty walk");
+    assert!(
+        served.get() >= 1,
+        "the empty walk must serve at least one GET: {empty:?}"
+    );
+    empty
+}
+
+#[tokio::test]
+async fn empty_slots_admit_a_sixty_fifth_key_while_fresh_winners_stay() {
+    let mut flake = crate::startup::facade::tests::Flake959Guard::new("setup", || {
+        "key-table eviction over empty slots".into()
+    });
+    let (mut peer, mut owner, _clock) = setup(0xa0).await;
+    flake.mark("empty_lookups");
+    for tag in 0..32_u8 {
+        let seed = cohort_seed([0x04, 0xd2], tag);
+        let key =
+            EndpointId::from_bytes(&Identity::from_seed(seed).public_key_bytes()).expect("key");
+        let result = resolve_empty(&mut owner, &mut peer, key).await;
+        assert!(
+            matches!(
+                result,
+                Err(RuntimeError::Resolve(
+                    ResolveError::Policy(RecordError::CacheMiss)
+                        | ResolveError::CacheMissAfterGrowth
+                ))
+            ),
+            "empty lookup {tag}: {result:?}"
+        );
+    }
+    flake.mark("winner_lookups");
+    let mut winners = Vec::with_capacity(32);
+    for tag in 32..64_u8 {
+        let item = record_for_seed(cohort_seed([0x04, 0xd2], tag), WALL);
+        winners.push(EndpointId::from_bytes(item.key()).expect("key"));
+        let delivered = resolve(&mut owner, &mut peer, &item)
+            .await
+            .expect("winner slot");
+        assert_eq!(delivered.addresses().len(), 1);
+        drop(delivered);
+    }
+    // The clock stands still: every winner is fresh, so only a slot without a record can go.
+    flake.mark("sixty_fifth_get");
+    let extra = record_for_seed(cohort_seed([0x04, 0xd3], 0), WALL);
+    let delivered = resolve(&mut owner, &mut peer, &extra)
+        .await
+        .expect("65th key admitted in the place of an empty slot");
+    assert_eq!(delivered.addresses().len(), 1);
+    drop(delivered);
+    for key in winners {
+        assert!(
+            owner.resolver.winner_sequence(key).is_some(),
+            "a fresh winner stays"
+        );
+    }
+    owner.close().await.expect("actual joins");
+}
+
+#[tokio::test]
+async fn sixty_four_fresh_winners_refuse_a_sixty_fifth_key_with_capacity() {
+    let mut flake = crate::startup::facade::tests::Flake959Guard::new("setup", || {
+        "full table of fresh winners".into()
+    });
+    let (mut peer, mut owner, _clock) = setup(0xa6).await;
+    flake.mark("fill_fresh");
+    for tag in 0..64_u8 {
+        let item = record_for_seed(cohort_seed([0x04, 0xd4], tag), WALL);
+        let delivered = resolve(&mut owner, &mut peer, &item)
+            .await
+            .expect("fresh slot");
+        assert_eq!(delivered.addresses().len(), 1);
+        drop(delivered);
+    }
+    flake.mark("capacity_refusal");
+    let extra = record_for_seed(cohort_seed([0x04, 0xd5], 0), WALL);
+    let extra_key = EndpointId::from_bytes(extra.key()).expect("extra key");
+    let extra_target = MutableItem::target_from_key(extra.key(), None);
+    let blocked = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::select! {
+            result = owner.resolve_until(extra_key, Instant::now() + Duration::from_secs(10)) => result,
+            held = peer.capture_get(extra_target) => panic!("the capacity bound must fail before a GET: {held:?}"),
+        }
+    })
+    .await
+    .expect("bounded capacity rejection");
+    assert!(
+        matches!(
+            blocked,
+            Err(RuntimeError::Resolve(ResolveError::Policy(
+                RecordError::Capacity
+            )))
+        ),
+        "the sixty-fifth key: {blocked:?}"
+    );
+    owner.close().await.expect("actual joins");
+}
+
+#[tokio::test]
+async fn an_evicted_old_key_still_refuses_its_old_record_as_too_old() {
+    let mut flake = crate::startup::facade::tests::Flake959Guard::new("setup", || {
+        "evicted old key refuses old record".into()
+    });
+    let (mut peer, mut owner, clock) = setup(0xa9).await;
+    flake.mark("fill_fresh");
+    let mut slots = Vec::with_capacity(64);
+    for tag in 0..64_u8 {
+        let item = record_for_seed(cohort_seed([0x04, 0xd6], tag), WALL);
+        let key = EndpointId::from_bytes(item.key()).expect("key");
+        let delivered = resolve(&mut owner, &mut peer, &item)
+            .await
+            .expect("fresh slot");
+        assert_eq!(delivered.addresses().len(), 1);
+        drop(delivered);
+        slots.push((key, item));
+    }
+    clock.set_wall(WALL + 301_000_000);
+    clock.set_monotonic(301_000_000);
+    flake.mark("evict_and_admit_extra");
+    let extra = record_for_seed(cohort_seed([0x04, 0xd7], 0), WALL + 301_000_000);
+    let delivered = resolve(&mut owner, &mut peer, &extra)
+        .await
+        .expect("65th key evicts a stale slot");
+    assert_eq!(delivered.addresses().len(), 1);
+    drop(delivered);
+    let evicted: Vec<_> = slots
+        .into_iter()
+        .filter(|(key, _)| owner.resolver.winner_sequence(*key).is_none())
+        .collect();
+    assert_eq!(evicted.len(), 1, "exactly one stale slot is evicted");
+    let (evicted_key, evicted_item) = evicted.into_iter().next().expect("evicted slot");
+    flake.mark("offer_old_record");
+    let result = resolve(&mut owner, &mut peer, &evicted_item).await;
+    assert!(
+        matches!(
+            result,
+            Err(RuntimeError::Resolve(ResolveError::Policy(
+                RecordError::TooOld
+            )))
+        ),
+        "the evicted old record: {result:?}"
+    );
+    assert_eq!(owner.resolver.winner_sequence(evicted_key), None);
+    owner.close().await.expect("actual joins");
 }

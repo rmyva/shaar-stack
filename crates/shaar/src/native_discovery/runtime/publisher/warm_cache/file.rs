@@ -23,7 +23,8 @@
 //! proof-of-oversize byte). A malformed parse must fail as `Corrupt`
 //! before validation; the document is flat and its entry count is
 //! validated, so no nesting-depth guard is needed (a depth explosion
-//! cannot produce a valid version-1 document).
+//! cannot produce a valid version-1 document). The target's parent
+//! directory is created when missing.
 
 use std::fs;
 use std::io::Read;
@@ -158,6 +159,9 @@ fn commit(path: &Path, text: &str) -> Result<(), WriteStatus> {
     let Some(parent) = path.parent() else {
         return Err(WriteStatus::Io);
     };
+    if fs::create_dir_all(parent).is_err() {
+        return Err(WriteStatus::Io);
+    }
     let Some(temp) = unique_temp_sibling(path) else {
         return Err(WriteStatus::Io);
     };
@@ -501,30 +505,54 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// (t13) A write whose parent directory does not exist — the temp file
-    /// cannot even be created there — returns Io, and NO stray file with
-    /// the temp-name prefix "dht-warm-v1.ktav." exists in temp_dir.
+    /// (t13) A write whose parent directory does not exist creates it and
+    /// the entry reads back.
     #[test]
-    fn missing_parent_dir_fails_as_io_without_tmp_litter() {
-        let dir = std::env::temp_dir().join(format!(
+    fn missing_parent_dir_is_created_and_the_entry_reads_back() {
+        let root = std::env::temp_dir().join(format!(
             "shaar-warm-b1-{}-{}-t13",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
+        let path = root.join("data").join(super::super::FILE_NAME);
+        let entries = vec![stored([93, 184, 216, 1], 6881, NOW)];
+        assert_eq!(
+            super::super::write_cache(&path, &entries, AddressPolicy::PublicOnly),
+            Ok(1)
+        );
+        let loaded = read_cache(&path, NOW, AddressPolicy::PublicOnly);
+        assert_eq!(loaded.status, LoadStatus::Loaded);
+        assert_eq!(loaded.entries, entries);
+        fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    /// (t13b) A write whose parent directory cannot be created returns Io
+    /// and NO stray file (temp or otherwise) is left behind.
+    #[test]
+    fn unwritable_parent_fails_as_io_without_tmp_litter() {
+        let root = std::env::temp_dir().join(format!(
+            "shaar-warm-b1-{}-{}-t13b",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&root).expect("temp dir");
+        let blocker = root.join("blocker");
+        fs::write(&blocker, b"not a directory").expect("blocking file");
+        let dir = blocker.join("missing-parent");
         let path = dir.join(super::super::FILE_NAME);
         let entries = vec![stored([93, 184, 216, 1], 6881, NOW)];
         assert_eq!(
             super::super::write_cache(&path, &entries, AddressPolicy::PublicOnly),
             Err(WriteStatus::Io)
         );
-        let litter: Vec<String> = fs::read_dir(std::env::temp_dir())
-            .expect("read temp dir")
+        assert!(!dir.exists());
+        let names: Vec<String> = fs::read_dir(&root)
+            .expect("read root")
             .filter_map(|entry| entry.ok())
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| name.starts_with("dht-warm-v1.ktav."))
             .collect();
-        assert!(litter.is_empty(), "{litter:?}");
-        assert!(!dir.exists());
+        assert_eq!(names, vec!["blocker".to_owned()]);
+        fs::remove_dir_all(&root).expect("cleanup");
     }
 
     /// (t14) A second write replaces the first document completely.

@@ -171,7 +171,18 @@ impl PolicyOwner {
             return Ok(());
         }
         if self.peers.len() == MAX_KEYS {
-            return Err(RecordError::Capacity);
+            let now_wall_us = self.previous_clock.map(|clock| clock.wall_us);
+            // A dropped entry protects no replay rule: it has no winner, or its
+            // winner is already more than MAX_AGE_US old, so every equal or
+            // lower sequence is refused as TooOld before the watermark is read.
+            let evicted = self
+                .peers
+                .iter()
+                .find_map(|(key, peer)| protects_nothing(peer, now_wall_us).then_some(*key));
+            let Some(evicted) = evicted else {
+                return Err(RecordError::Capacity);
+            };
+            self.peers.remove(&evicted);
         }
         self.peers.insert(key, PeerState::new());
         Ok(())
@@ -560,6 +571,15 @@ impl PolicyOwner {
         self.previous_clock = Some(now);
         Ok(())
     }
+}
+fn protects_nothing(peer: &PeerState, now_wall_us: Option<i64>) -> bool {
+    let Some(winner) = &peer.winner else {
+        return true;
+    };
+    let Some(now_wall_us) = now_wall_us else {
+        return false;
+    };
+    check_freshness(now_wall_us, winner.signed_at_us) == Err(RecordError::TooOld)
 }
 fn validate_batch_record(
     now_wall_us: i64,
