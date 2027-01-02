@@ -11,6 +11,7 @@ import {
   el,
   emptyPanel,
   errorPanel,
+  isolate,
   loadingPanel,
   monoText,
   paint,
@@ -41,6 +42,7 @@ function createRequestsSection(addressId) {
   let busy = null;
   let code = null;
   let retry = null;
+  const opened = new Set();
 
   function dispose() {
     alive = false;
@@ -138,10 +140,15 @@ function createRequestsSection(addressId) {
       text: t('requests.first') + ': ' + formatDate(entry.first),
     }));
     // The full key is plain text, folded away by default.
-    row.appendChild(el('details', { class: 'request-details' }, [
+    const details = el('details', { class: 'request-details', open: opened.has(key) }, [
       el('summary', { text: t('requests.key') }),
       monoText('p', key, 'fingerprint request-key'),
-    ]));
+    ]);
+    details.addEventListener('toggle', () => {
+      if (details.open === true || details.getAttribute('open') !== null) opened.add(key);
+      else opened.delete(key);
+    });
+    row.appendChild(details);
     const actions = el('div', { class: 'card-actions' });
     actions.appendChild(button(t('requests.accept'), {
       variant: 'primary',
@@ -222,6 +229,10 @@ function createRequestsSection(addressId) {
       // Full is the row count itself; `full` and `overflow` only say that
       // requests were lost before, never that an empty inbox is full. (#966)
       const list = rows() || [];
+      const present = new Set(list.map((entry) => entry.key));
+      for (const key of Array.from(opened)) {
+        if (!present.has(key)) opened.delete(key);
+      }
       if (list.length >= REQUEST_ROWS_MAX) root.appendChild(warningPanel(t('requests.full')));
       if (data.full > 0 || data.overflow > 0) root.appendChild(warningPanel(t('requests.lost')));
       if (code) root.appendChild(errorPanel(code, retry));
@@ -414,7 +425,7 @@ export function createAddressesScreen() {
   function confirmRemove(address) {
     askDialog({
       title: t('addresses.confirm.remove.title'),
-      body: t('addresses.confirm.remove.body'),
+      body: t('addresses.confirm.remove.body', { name: isolate(address.name || t('common.unknown')) }),
       confirmLabel: t('addresses.confirm.remove.confirm'),
       danger: true,
     }).then((result) => {
@@ -437,7 +448,7 @@ export function createAddressesScreen() {
     });
   }
 
-  function renderCard(address) {
+  function renderCard(address, state) {
     const entry = pending.get(address.id) || null;
     const busy = Boolean(entry && entry.busy);
     const card = el('li', {
@@ -452,6 +463,14 @@ export function createAddressesScreen() {
         text: t(ADDRESS_STATE_KEYS[address.state] || 'common.unknown'),
       }),
     ]));
+    const held = state.contacts ? state.contacts[address.id] : null;
+    const count = held && held.status === 'ready' && Array.isArray(held.items) ? held.items.length : null;
+    if (count !== null) {
+      card.appendChild(el('p', {
+        class: 'hint-text address-contacts',
+        text: t('addresses.contact_count', { count }),
+      }));
+    }
     const actions = el('div', { class: 'card-actions' });
     const make = (key, label, iconName, variant, handler) => button(label, {
       variant,
@@ -460,31 +479,31 @@ export function createAddressesScreen() {
       busy,
       onClick: handler,
     });
-    const state = address.state;
+    const addrState = address.state;
     const hintId = 'pause-hint-' + address.id;
     const explained = (node) => {
       node.setAttribute('aria-describedby', hintId);
       return node;
     };
-    if (state === 'stopped') {
+    if (addrState === 'stopped') {
       actions.appendChild(make('start', t('addresses.action.start'), 'play', 'primary', () => runAction(address.id, 'start')));
-    } else if (state === 'waiting') {
+    } else if (addrState === 'waiting') {
       actions.appendChild(make('start', t('addresses.action.start'), 'play', 'primary', () => runAction(address.id, 'start')));
-    } else if (state === 'serving') {
+    } else if (addrState === 'serving') {
       actions.appendChild(explained(make('pause', t('addresses.action.pause'), 'pause', 'secondary', () => runAction(address.id, 'pause'))));
-    } else if (state === 'paused') {
+    } else if (addrState === 'paused') {
       actions.appendChild(explained(make('resume', t('addresses.action.resume'), 'play', 'primary', () => runAction(address.id, 'resume'))));
     }
-    if (state === 'serving' || state === 'starting' || state === 'paused' || state === 'waiting') {
+    if (addrState === 'serving' || addrState === 'starting' || addrState === 'paused' || addrState === 'waiting') {
       actions.appendChild(make('stop', t('addresses.action.stop'), 'stop', 'danger', () => confirmStop(address)));
     }
     actions.appendChild(make('share', t('addresses.action.share'), 'share', 'secondary', () => setRoute('share', { addressId: address.id })));
     actions.appendChild(make('rename', t('addresses.action.rename'), 'edit', 'ghost', () => askRename(address)));
-    if (state === 'stopped' || state === 'waiting') {
+    if (addrState === 'stopped' || addrState === 'waiting') {
       actions.appendChild(make('remove', t('addresses.action.remove'), 'trash', 'danger', () => confirmRemove(address)));
     }
     card.appendChild(actions);
-    if (state === 'serving' || state === 'paused') {
+    if (addrState === 'serving' || addrState === 'paused') {
       card.appendChild(el('p', { id: hintId, class: 'hint-text pause-hint', text: t('addresses.pause.hint') }));
     }
     if (entry && entry.code) card.appendChild(errorPanel(entry.code, entry.retry));
@@ -538,7 +557,7 @@ export function createAddressesScreen() {
       }));
       const list = el('ul', { class: 'address-list' });
       for (const address of items) {
-        list.appendChild(renderCard(address));
+        list.appendChild(renderCard(address, state));
         sectionFor(address.id).update(state);
       }
       root.appendChild(list);
