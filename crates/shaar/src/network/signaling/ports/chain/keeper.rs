@@ -1,11 +1,14 @@
 //! Keeping a granted NAT chain alive (leaf PORT-CHAIN C2): the keeper owns the first gateway and
 //! the granted chain, renews each hop at half its granted lifetime with the same rule as the
-//! single-gateway keeper, and publishes the chain state on a watch. The chain is live only while
+//! single-gateway keeper, and publishes the chain state on a watch. Silence and a socket error
+//! are repeated after the retry pause while every lease is live. The chain is live only while
 //! every hop is live; the published endpoint is the LAST grant's external address and port.
-//! Losing any hop (a refusal, a failed renewal, or a lease that ends without a renewed grant)
+//! Losing a hop (a refusal, a changed endpoint, or a lease that ends without a renewed grant)
 //! publishes `Lost` before a late renewal answer is awaited, and the stop releases the hops
-//! outer-first, each best-effort once; a gateway that does not answer still expires the mapping.
-//! No address is ever printed: the state carries no reason and no address but the published one.
+//! after the first outer-first, each best-effort once; the single-gateway keeper owns the first
+//! mapping and releases it at its own stop. A gateway that does not answer still expires the
+//! mapping. No address is ever printed: the state carries no reason and no address but the
+//! published one.
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -56,7 +59,8 @@ pub(crate) struct ChainKeeper {
 
 impl ChainKeeper {
     /// Starts keeping `grants` (ordered inside-out) alive. The inner hop is renewed against the
-    /// owned `first` gateway; its client comes from the grant.
+    /// owned `first` gateway; its client comes from the grant. The first hop's mapping belongs
+    /// to the single-gateway keeper and is not released on stop.
     #[must_use]
     pub(crate) fn start(first: Gateway, grants: Vec<ChainGrant>, timing: Timing) -> Self {
         let (sender, state) = watch::channel(ChainState::Pending);
@@ -98,8 +102,8 @@ impl ChainKeeper {
         self.state.clone()
     }
 
-    /// Stops the task, which releases the hops outer-first, each once, and ends. A release that
-    /// gets no answer does not hold the task: the gateway expires the mapping.
+    /// Stops the task, which releases the hops after the first outer-first, each once, and ends.
+    /// A release that gets no answer does not hold the task: the gateway expires the mapping.
     pub(crate) async fn stop(mut self) {
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
@@ -182,14 +186,16 @@ fn renewal_due(mapping: &Mapping, min_renew: Duration) -> Instant {
     Instant::now() + (mapping.lifetime / 2).max(min_renew)
 }
 
-/// Releases every live hop once, best-effort, outer first: the grants are
-/// inside-out, so the release walks them in reverse. An expired grant is gone
-/// already. `spared` is the router of a changed network (see [`ChainKeeper::abandon`]).
+/// Releases the hops after the first once, best-effort, outer first: the grants are
+/// inside-out, so the release walks them in reverse and leaves the first hop alone.
+/// The first hop is the mapping the single-gateway keeper owns, which it releases at
+/// its own stop. An expired grant is gone already. `spared` is the router of a
+/// changed network (see [`ChainKeeper::abandon`]).
 async fn release_chain(hops: &[Hop], spared: Option<SocketAddr>) {
     if spared.is_some() && hops.first().map(|hop| hop.address) == spared {
         return;
     }
-    for hop in hops.iter().rev() {
+    for hop in hops.iter().skip(1).rev() {
         if Some(hop.address) != spared && is_live(&hop.mapping) {
             let _ = release(hop.address, hop.client, &hop.mapping).await;
         }
@@ -288,8 +294,10 @@ async fn keep(
             }
         };
         // A renewed grant keeps the chain only when it is live and every other
-        // hop is still live; anything else — a refusal, a silence, a failure, a
-        // grant that arrived dead — ends the chain.
+        // hop is still live; a refusal, a changed endpoint, a dead grant or an
+        // expired lease ends the chain. Silence and a socket error repeat the
+        // renewal after the retry pause while every lease is live, as the
+        // single-gateway keeper does.
         // The next hop's claim was built from the previous grant of this hop, and
         // that router keeps renewing the old tuple: a changed endpoint must end
         // the chain instead of keeping a dead outer address published. An omitted
@@ -318,9 +326,18 @@ async fn keep(
                 let now = ChainState::Mapped { outer };
                 state.send_if_modified(|state| std::mem::replace(state, now.clone()) != now);
             }
+        } else if matches!(&result, Err(MapError::Silent | MapError::Io))
+            && hops.iter().all(|hop| is_live(&hop.mapping))
+        {
+            // One unanswered renewal takes neither the working leases nor the
+            // published endpoint away: the hop is asked again after the pause.
+            let hop = &hops[index];
+            discard_relocation(hop.address, hop.client, &hop.mapping, made.take()).await;
+            due[index] = Instant::now() + timing.retry;
         } else {
             let reason = lost.unwrap_or_else(|| match &result {
                 Err(MapError::Refused(_)) => "refused",
+                Err(_) if hops.iter().any(|hop| !is_live(&hop.mapping)) => "lease",
                 // Any other mapping error is reported as silence: the hop gave no usable answer.
                 Err(_) => "silent",
                 Ok(mapping) if !is_live(mapping) => "lease",

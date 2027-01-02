@@ -162,6 +162,16 @@ async fn chain(
     inner_lifetime: Duration,
     outer_lifetime: Duration,
 ) -> Chain {
+    let leases = (inner_lease, outer_lease);
+    chain_behind(None, leases, (inner_lifetime, outer_lifetime)).await
+}
+
+/// [`chain`] whose outer requests go to `outer_router` instead of the fake, when one is named.
+async fn chain_behind(
+    outer_router: Option<SocketAddr>,
+    (inner_lease, outer_lease): (Instant, Instant),
+    (inner_lifetime, outer_lifetime): (Duration, Duration),
+) -> Chain {
     let inner = controlled_gateway().await;
     let outer = controlled_gateway().await;
     let first = Gateway {
@@ -182,7 +192,7 @@ async fn chain(
             inner_lease,
         ),
         grant(
-            outer.address,
+            outer_router.unwrap_or(outer.address),
             INNER_WAN,
             INNER_EXTERNAL_PORT,
             OUTER_EXTERNAL_PORT,
@@ -252,10 +262,35 @@ async fn lost_state(state: &mut watch::Receiver<ChainState>) {
     .expect("the keeper is alive");
 }
 
-/// The outer release is taken and answered; the still-empty queue of the inner
-/// gateway proves the outer release was requested first. Then the inner release
-/// is taken and answered.
-async fn outer_release_then_inner(outer: &mut ControlledGateway, inner: &mut ControlledGateway) {
+/// Lets the gateway tasks deliver anything an ended keeper sent.
+async fn settle() {
+    for _ in 0..64 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The next request the gateway received at or after `at`; the earlier
+/// retransmissions of a silent renewal are dropped unanswered.
+async fn request_from(
+    gateway: &mut ControlledGateway,
+    at: Instant,
+) -> (Vec<u8>, oneshot::Sender<Vec<u8>>, Instant) {
+    loop {
+        let (request, answer, sent) = gateway.request().await;
+        if sent >= at {
+            return (request, answer, sent);
+        }
+    }
+}
+
+/// The stop releases only the hops after the first: the outer hop gets the
+/// release, which is answered, and the first gateway receives nothing before
+/// or after the keeper ends.
+async fn stop_releases_outer(
+    outer: &mut ControlledGateway,
+    inner: &mut ControlledGateway,
+    stopper: JoinHandle<()>,
+) {
     let (request, answer, _) = outer.request().await;
     assert!(
         is_release(&request),
@@ -263,12 +298,9 @@ async fn outer_release_then_inner(outer: &mut ControlledGateway, inner: &mut Con
     );
     inner.is_idle();
     grant_answer(&request, answer, 0, 0);
-    let (request, answer, _) = inner.request().await;
-    assert!(
-        is_release(&request),
-        "the inner release carries no lifetime",
-    );
-    grant_answer(&request, answer, 0, 0);
+    stopper.await.expect("the stop joins the keeper");
+    settle().await;
+    inner.is_idle();
 }
 
 /// The lines the chain keeper emitted, in order, asserted equal to `expected`.
@@ -314,12 +346,11 @@ async fn a_two_hop_chain_is_published_with_the_outer_grants_endpoint() {
         },
     );
     let stopper = tokio::spawn(chain.keeper.stop());
-    outer_release_then_inner(&mut chain.outer, &mut chain.inner).await;
-    stopper.await.expect("stop joins");
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_inner_refusal_loses_the_chain_and_releases_outer_first() {
+async fn an_inner_refusal_loses_the_chain_and_releases_only_the_outer_hop() {
     let now = Instant::now();
     let mut chain = chain(
         now + Duration::from_secs(7200),
@@ -334,17 +365,8 @@ async fn an_inner_refusal_loses_the_chain_and_releases_outer_first() {
     refusal(&request, answer);
     lost_state(&mut chain.state).await;
     assert_eq!(chain.keeper.state(), ChainState::Lost);
-    // The outer release is open while the inner gateway has received nothing:
-    // the outer hop is released first.
-    let (request, answer, _) = chain.outer.request().await;
-    assert!(is_release(&request));
-    chain.inner.is_idle();
-    grant_answer(&request, answer, 0, 0);
-    let (request, answer, _) = chain.inner.request().await;
-    assert!(is_release(&request));
-    grant_answer(&request, answer, 0, 0);
-    // The task ended by itself; the stop afterwards only joins it.
-    chain.keeper.stop().await;
+    let stopper = tokio::spawn(chain.keeper.stop());
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
     assert_emitted(&chain.lines, &["shaar: chain outcome=lost reason=refused"]);
 }
 
@@ -369,19 +391,19 @@ async fn an_outer_lease_expires_while_its_renewal_is_silent() {
     lost_state(&mut chain.state).await;
     assert_eq!(chain.keeper.state(), ChainState::Lost);
     // Only now the silent renewal is answered, with a refusal. The expired
-    // outer grant is not released; the live inner one is.
+    // outer grant is not released, and the first hop's mapping is not the
+    // chain's to release: the keeper ends without a release.
     refusal(&renewal, answer);
-    let (request, answer, _) = chain.inner.request().await;
-    assert!(is_release(&request));
-    grant_answer(&request, answer, 0, 0);
     chain.keeper.stop().await;
+    settle().await;
+    chain.inner.is_idle();
     // The silent renewal was retransmitted while the clock ran to the deadline.
     chain.outer.has_no_release();
     assert_emitted(&chain.lines, &["shaar: chain outcome=lost reason=lease"]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_stop_releases_outer_first_then_inner_and_ends() {
+async fn a_stop_releases_only_the_outer_hop_and_ends() {
     let now = Instant::now();
     let mut chain = chain(
         now + Duration::from_secs(7200),
@@ -392,16 +414,16 @@ async fn a_stop_releases_outer_first_then_inner_and_ends() {
     .await;
     mapped_state(&mut chain.state, OUTER_ENDPOINT).await;
     let stopper = tokio::spawn(chain.keeper.stop());
+    // `Lost` is published before the releases end.
     let (request, answer, _) = chain.outer.request().await;
     assert!(is_release(&request));
-    chain.inner.is_idle();
-    // `Lost` is published before the releases end.
     assert_eq!(*chain.state.borrow(), ChainState::Lost);
-    grant_answer(&request, answer, 0, 0);
-    let (request, answer, _) = chain.inner.request().await;
-    assert!(is_release(&request));
+    // The first hop is the single-gateway keeper's mapping: the chain keeps it.
+    chain.inner.is_idle();
     grant_answer(&request, answer, 0, 0);
     stopper.await.expect("the task ends after the releases");
+    settle().await;
+    chain.inner.is_idle();
     assert_emitted(&chain.lines, &[]);
 }
 
@@ -435,8 +457,7 @@ async fn the_earliest_due_hop_is_renewed_first() {
     );
     grant_answer(&request, answer, INNER_EXTERNAL_PORT, 7200);
     let stopper = tokio::spawn(chain.keeper.stop());
-    outer_release_then_inner(&mut chain.outer, &mut chain.inner).await;
-    stopper.await.expect("stop joins");
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -463,14 +484,16 @@ async fn an_outer_refusal_at_renewal_loses_the_chain() {
     refusal(&request, answer);
     lost_state(&mut chain.state).await;
     assert_eq!(chain.keeper.state(), ChainState::Lost);
-    outer_release_then_inner(&mut chain.outer, &mut chain.inner).await;
-    // The task ended by itself; the stop afterwards only joins it.
-    chain.keeper.stop().await;
+    let stopper = tokio::spawn(chain.keeper.stop());
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
     assert_emitted(&chain.lines, &["shaar: chain outcome=lost reason=refused"]);
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_silent_outer_renewal_with_a_live_lease_loses_the_chain() {
+async fn a_silent_outer_renewal_with_live_leases_is_repeated() {
+    let _flake = crate::startup::facade::tests::Flake959Guard::new("chain_silent_retry", || {
+        "controlled loopback chain gateways; silent outer renewal retry".to_owned()
+    });
     let now = Instant::now();
     let mut chain = chain(
         now + Duration::from_secs(7200),
@@ -488,30 +511,58 @@ async fn a_silent_outer_renewal_with_a_live_lease_loses_the_chain() {
     grant_answer(&request, answer, INNER_EXTERNAL_PORT, 7200);
     // The outer renewal is already due when the inner answer is processed.
     tokio::time::advance(Duration::from_secs(1)).await;
-    // The answer handle stays alive, unused, so that the renewal is silent and not closed.
-    let (renewal, _silent_answer, _) = chain.outer.request().await;
+    // The answer handle stays alive, unused, so that the renewal is silent for
+    // its whole request budget while both leases stay live.
+    let (renewal, _silent, renewal_sent) = chain.outer.request().await;
     assert!(!is_release(&renewal), "the outer request is a renewal");
-    // The whole request budget passes without an answer while the outer lease
-    // is still live: the silence itself loses the chain.
     tokio::time::advance(PACED.request_budget).await;
-    lost_state(&mut chain.state).await;
-    assert_eq!(chain.keeper.state(), ChainState::Lost);
-    // The retransmissions of the silent renewal precede the release, which is
-    // outer-first; the inner gateway receives nothing before it.
-    loop {
-        let (request, answer, _) = chain.outer.request().await;
-        if is_release(&request) {
-            chain.inner.is_idle();
-            grant_answer(&request, answer, 0, 0);
-            break;
-        }
-    }
-    let (request, answer, _) = chain.inner.request().await;
-    assert!(is_release(&request));
-    grant_answer(&request, answer, 0, 0);
-    // The task ended by itself; the stop afterwards only joins it.
+    // The silence does not withdraw the working endpoint: the hop is asked
+    // again after the retry pause.
+    let repeated_from = renewal_sent + PACED.request_budget + PACED.retry;
+    tokio::time::advance(PACED.retry).await;
+    let (renewal, answer, _) = request_from(&mut chain.outer, repeated_from).await;
+    assert!(
+        !is_release(&renewal),
+        "the outer renewal is repeated after the retry pause"
+    );
+    assert_eq!(
+        chain.keeper.state(),
+        ChainState::Mapped {
+            outer: OUTER_ENDPOINT
+        },
+    );
+    grant_answer(&renewal, answer, OUTER_EXTERNAL_PORT, 7200);
+    let stopper = tokio::spawn(chain.keeper.stop());
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
+    assert_emitted(&chain.lines, &[]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_outer_socket_error_with_live_leases_keeps_the_chain() {
+    let now = Instant::now();
+    let lease = now + Duration::from_secs(7200);
+    let lifetime = Duration::from_secs(2);
+    // A datagram socket without the broadcast option may not send to the broadcast address:
+    // every outer renewal ends in a socket error, and no datagram leaves the host.
+    let refuses = SocketAddr::from((Ipv4Addr::BROADCAST, 5351));
+    let mut chain = chain_behind(Some(refuses), (lease, lease), (lifetime, lifetime)).await;
+    mapped_state(&mut chain.state, OUTER_ENDPOINT).await;
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let (request, answer, answered) = chain.inner.request().await;
+    grant_answer(&request, answer, INNER_EXTERNAL_PORT, 2);
+    // The outer renewal is due with the inner one and is made before the next inner one.
+    let next = answered + Duration::from_millis(500);
+    let (renewal, answer, _) = request_from(&mut chain.inner, next).await;
+    assert!(!is_release(&renewal), "the chain is still kept");
+    assert_eq!(
+        chain.keeper.state(),
+        ChainState::Mapped {
+            outer: OUTER_ENDPOINT
+        },
+    );
+    grant_answer(&renewal, answer, INNER_EXTERNAL_PORT, 7200);
     chain.keeper.stop().await;
-    assert_emitted(&chain.lines, &["shaar: chain outcome=lost reason=silent"]);
+    assert_emitted(&chain.lines, &[]);
 }
 
 /// Regression: a renewal that named another public address of the outer router changed nothing
@@ -538,8 +589,7 @@ async fn an_outer_renewal_with_another_public_address_is_published() {
     let endpoint = SocketAddr::from((moved, OUTER_EXTERNAL_PORT));
     mapped_state(&mut chain.state, endpoint).await;
     let stopper = tokio::spawn(chain.keeper.stop());
-    outer_release_then_inner(&mut chain.outer, &mut chain.inner).await;
-    stopper.await.expect("stop joins");
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -563,10 +613,10 @@ async fn an_inner_renewal_that_changes_the_endpoint_loses_the_chain() {
     grant_answer(&request, answer, INNER_EXTERNAL_PORT + 1, 7200);
     lost_state(&mut chain.state).await;
     assert_eq!(chain.keeper.state(), ChainState::Lost);
-    // The outer gateway stays idle until its release, which goes first.
-    outer_release_then_inner(&mut chain.outer, &mut chain.inner).await;
-    // The task ended by itself; the stop afterwards only joins it.
-    chain.keeper.stop().await;
+    // The outer gateway stays idle until its release; the first hop is not
+    // the chain's to release.
+    let stopper = tokio::spawn(chain.keeper.stop());
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
     assert_emitted(&chain.lines, &["shaar: chain outcome=lost reason=moved"]);
 }
 
@@ -602,6 +652,5 @@ async fn an_inner_renewal_without_an_external_address_keeps_the_chain() {
         },
     );
     let stopper = tokio::spawn(chain.keeper.stop());
-    outer_release_then_inner(&mut chain.outer, &mut chain.inner).await;
-    stopper.await.expect("stop joins");
+    stop_releases_outer(&mut chain.outer, &mut chain.inner, stopper).await;
 }
