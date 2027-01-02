@@ -265,7 +265,7 @@ fn equal_i64_max_conflicts_in_both_arrival_orders_and_sequence_bounds_are_checke
 }
 
 #[test]
-fn sixty_four_watermarks_survive_cache_expiry_and_sixty_fifth_is_not_evicted_in() {
+fn sixty_four_fresh_watermarks_survive_cache_expiry_and_a_full_table_refuses_the_sixty_fifth() {
     let mut owner = crate::native_discovery::PolicyOwner::new();
     let at = ClockSample {
         wall_us: 1_000_000_000,
@@ -294,11 +294,11 @@ fn sixty_four_watermarks_survive_cache_expiry_and_sixty_fifth_is_not_evicted_in(
     let extra = id(crate::identity::Identity::from_seed([64; 32]).public_key_bytes());
     assert_eq!(owner.admit_expected_key(extra), Err(RecordError::Capacity));
     assert_eq!(owner.authorized_peer_count(), 64);
-    for (key, bytes) in keys {
-        assert_eq!(owner.winner_bytes(key), Some(&bytes[..]));
+    for (key, bytes) in &keys {
+        assert_eq!(owner.winner_bytes(*key), Some(&bytes[..]));
         assert_eq!(
             owner.complete_query(
-                key,
+                *key,
                 CompletedQuery::new(
                     QuerySource::Network,
                     at,
@@ -307,8 +307,91 @@ fn sixty_four_watermarks_survive_cache_expiry_and_sixty_fifth_is_not_evicted_in(
             ),
             Err(RecordError::Replay)
         );
-        assert_eq!(owner.winner_bytes(key), Some(&bytes[..]));
+        assert_eq!(owner.winner_bytes(*key), Some(&bytes[..]));
     }
+    let later = ClockSample {
+        wall_us: at.wall_us + 301_000_000,
+        monotonic_us: at.monotonic_us + 301_000_000,
+    };
+    owner.observe_clock(later).expect("later clock sample");
+    assert_eq!(owner.admit_expected_key(extra), Ok(()));
+    assert_eq!(owner.authorized_peer_count(), 64);
+    let mut evicted_key = None;
+    let mut evicted_bytes = Vec::new();
+    for (key, bytes) in &keys {
+        if owner.winner_bytes(*key).is_none() {
+            assert!(evicted_key.is_none());
+            evicted_key = Some(*key);
+            evicted_bytes = bytes.to_vec();
+        }
+    }
+    let evicted_key = evicted_key.expect("one evicted key");
+    assert_eq!(owner.admit_expected_key(evicted_key), Ok(()));
+    assert_eq!(owner.authorized_peer_count(), 64);
+    assert_eq!(
+        owner.complete_query(
+            evicted_key,
+            CompletedQuery::new(
+                QuerySource::Network,
+                later,
+                vec![sample(at.wall_us, &evicted_bytes)],
+            ),
+        ),
+        Err(RecordError::TooOld)
+    );
+    assert_eq!(owner.winner_bytes(evicted_key), None);
+}
+
+fn eviction_seed(tag: u8) -> [u8; 32] {
+    let mut seed = [0u8; 32];
+    seed[..3].copy_from_slice(&[0x04, 0xd1, tag]);
+    seed
+}
+
+#[test]
+fn slots_without_a_record_are_dropped_when_the_key_table_is_full() {
+    let mut owner = crate::native_discovery::PolicyOwner::new();
+    let mut keys = Vec::new();
+    for tag in 0..64_u8 {
+        let key = id(crate::identity::Identity::from_seed(eviction_seed(tag)).public_key_bytes());
+        keys.push(key);
+        owner.admit_expected_key(key).expect("admitted");
+    }
+    assert_eq!(owner.authorized_peer_count(), 64);
+    let at = ClockSample {
+        wall_us: 1_000_000_000,
+        monotonic_us: 100,
+    };
+    let extra = id(crate::identity::Identity::from_seed(eviction_seed(64)).public_key_bytes());
+    assert_eq!(owner.admit_expected_key(extra), Ok(()));
+    assert_eq!(owner.authorized_peer_count(), 64);
+    assert_eq!(owner.winner_sequence(extra), None);
+    let mut dropped = None;
+    let mut cache_misses = 0_usize;
+    for key in &keys {
+        match owner.complete_query(
+            *key,
+            CompletedQuery::new(QuerySource::Network, at, Vec::new()),
+        ) {
+            Err(RecordError::Unauthorized) => {
+                assert!(dropped.is_none());
+                dropped = Some(*key);
+            }
+            Err(RecordError::CacheMiss) => cache_misses += 1,
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+    assert_eq!(cache_misses, 63);
+    let dropped = dropped.expect("one dropped key");
+    assert_eq!(
+        owner.complete_query(
+            extra,
+            CompletedQuery::new(QuerySource::Network, at, Vec::new()),
+        ),
+        Err(RecordError::CacheMiss)
+    );
+    assert_eq!(owner.admit_expected_key(dropped), Ok(()));
+    assert_eq!(owner.authorized_peer_count(), 64);
 }
 
 #[test]

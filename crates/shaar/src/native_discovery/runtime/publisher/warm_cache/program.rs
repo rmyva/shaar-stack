@@ -27,7 +27,10 @@ use n0_mainline::OwnedDhtHandle;
 
 use super::merge::{Fresh, merge};
 use super::policy::AddressPolicy;
-use super::{LoadStatus, MAX_AGE_SECS, Stored, candidates, default_path, read_cache, write_cache};
+use super::{
+    LoadStatus, MAX_AGE_SECS, Stored, WriteStatus, candidates, default_path, read_cache,
+    write_cache,
+};
 
 /// The cold read is dropped when it does not finish within this bound;
 /// the actor then starts cold (never applied late).
@@ -224,7 +227,9 @@ fn as_fresh(entries: &[Stored], now_secs: u64) -> Vec<Fresh> {
 
 /// One merge+write critical section on the blocking pool. `stop` bypasses
 /// the [`WRITE_INTERVAL`] gate: the joined close path always writes.
-async fn write_entries(dir: &Path, fresh: Vec<Fresh>, stop: bool) {
+/// `Some(status)` is returned only for a real write fault; an empty export
+/// is not a fault.
+async fn write_entries(dir: &Path, fresh: Vec<Fresh>, stop: bool) -> Option<WriteStatus> {
     let path = default_path(dir);
     let outcome = tokio::task::spawn_blocking(move || {
         let mut state = STATE
@@ -241,18 +246,23 @@ async fn write_entries(dir: &Path, fresh: Vec<Fresh>, stop: bool) {
         {
             return None;
         }
-        let status = write_cache(&path, &dir_state.entries, PERSIST_POLICY).err();
-        if status.is_none() {
-            dir_state.last_write = Some(std::time::Instant::now());
+        match write_cache(&path, &dir_state.entries, PERSIST_POLICY) {
+            Ok(_) => {
+                dir_state.last_write = Some(std::time::Instant::now());
+                None
+            }
+            Err(WriteStatus::Empty) => None,
+            Err(status) => Some(status),
         }
-        status
     })
     .await;
-    if let Ok(Some(status)) = outcome
+    let status = outcome.ok().flatten();
+    if let Some(status) = status
         && !WRITE_FAULT_LOGGED.swap(true, Ordering::Relaxed)
     {
         tracing::warn!(status = %status, "warm cache write failed");
     }
+    status
 }
 
 /// The running export ticker: the first tick fires immediately (the first
@@ -274,7 +284,7 @@ async fn export_loop(handle: OwnedDhtHandle, dir: PathBuf) {
                         age: endpoint.age,
                     })
                     .collect();
-                write_entries(&dir, fresh, false).await;
+                let _ = write_entries(&dir, fresh, false).await;
             }
             Err(_) => {
                 if !WRITE_FAULT_LOGGED.swap(true, Ordering::Relaxed) {
@@ -357,7 +367,7 @@ impl WarmRole {
             },
             None => Vec::new(),
         };
-        write_entries(&dir, fresh, true).await;
+        let _ = write_entries(&dir, fresh, true).await;
     }
 
     /// Abort-only ticker shutdown (no blocking work while dropping).
@@ -402,6 +412,13 @@ mod tests {
         SocketAddrV4::new(std::net::Ipv4Addr::from(octets), port)
     }
 
+    /// A forced write with a bound, so that a stuck blocking task fails the case.
+    async fn bounded_write(dir: &Path, fresh: Vec<Fresh>) -> Option<WriteStatus> {
+        tokio::time::timeout(Duration::from_secs(30), write_entries(dir, fresh, true))
+            .await
+            .expect("bounded write")
+    }
+
     fn has(entries: &[Stored], address: SocketAddrV4) -> bool {
         entries.iter().any(|stored| stored.address == address)
     }
@@ -416,32 +433,64 @@ mod tests {
         let b = public([93, 184, 216, 2], 6881);
         let c = public([93, 184, 216, 3], 6881);
         let now = unix_now_secs();
-        write_entries(&dir, as_fresh(&[stored(a, now)], now), true).await;
+        let _ = write_entries(&dir, as_fresh(&[stored(a, now)], now), true).await;
         let path = default_path(&dir);
         let loaded = read_cache(&path, unix_now_secs(), PERSIST_POLICY);
         assert_eq!(loaded.entries.len(), 1, "the first write lands");
         assert!(has(&loaded.entries, a));
         // Two spontaneous writes within the interval: gated, nothing lands.
-        write_entries(&dir, as_fresh(&[stored(b, now)], unix_now_secs()), false).await;
-        write_entries(&dir, as_fresh(&[stored(c, now)], unix_now_secs()), false).await;
+        let _ = write_entries(&dir, as_fresh(&[stored(b, now)], unix_now_secs()), false).await;
+        let _ = write_entries(&dir, as_fresh(&[stored(c, now)], unix_now_secs()), false).await;
         let loaded = read_cache(&path, unix_now_secs(), PERSIST_POLICY);
         assert_eq!(loaded.entries.len(), 1, "spontaneous writes are gated");
         // The stop write bypasses the gate and carries the merged state.
-        write_entries(&dir, Vec::new(), true).await;
+        let _ = write_entries(&dir, Vec::new(), true).await;
         let loaded = read_cache(&path, unix_now_secs(), PERSIST_POLICY);
         assert_eq!(loaded.entries.len(), 3, "the stop write lands merged");
         assert!(has(&loaded.entries, a) && has(&loaded.entries, b) && has(&loaded.entries, c));
     }
 
-    /// A write failure (missing parent directory) is typed, non-fatal, and
-    /// touches no file.
+    /// A write failure (parent directory cannot be created) is typed,
+    /// non-fatal, and touches no file.
     #[tokio::test]
     async fn a_write_failure_is_non_fatal_and_touches_no_file() {
-        let dir = unique_dir("fault").join("missing-parent");
+        let root = unique_dir("fault");
+        let blocker = root.join("blocker");
+        std::fs::write(&blocker, b"not a directory").expect("blocking file");
+        let dir = blocker.join("missing-parent");
         let a = public([93, 184, 216, 4], 6881);
         let now = unix_now_secs();
-        write_entries(&dir, as_fresh(&[stored(a, now)], now), true).await;
+        assert_eq!(
+            bounded_write(&dir, as_fresh(&[stored(a, now)], now)).await,
+            Some(WriteStatus::Io)
+        );
         assert!(!default_path(&dir).exists(), "no document was written");
+    }
+
+    /// A missing data directory is created by the coordinator's write
+    /// path, and the entry reads back.
+    #[tokio::test]
+    async fn a_missing_data_directory_is_created_and_the_entry_reads_back() {
+        let parent = unique_dir("create");
+        let dir = parent.join("missing-parent");
+        assert!(!dir.exists());
+        let a = public([93, 184, 216, 8], 6881);
+        let now = unix_now_secs();
+        let status = bounded_write(&dir, as_fresh(&[stored(a, now)], now)).await;
+        assert_eq!(status, None);
+        assert!(dir.is_dir());
+        let loaded = read_cache(&default_path(&dir), unix_now_secs(), PERSIST_POLICY);
+        assert_eq!(loaded.status, LoadStatus::Loaded);
+        assert!(has(&loaded.entries, a));
+    }
+
+    /// An empty export merges to no entries: `write_cache` returns
+    /// `WriteStatus::Empty`, which is not a fault and touches no file.
+    #[tokio::test]
+    async fn an_empty_export_is_not_a_write_failure() {
+        let dir = unique_dir("empty");
+        assert_eq!(bounded_write(&dir, Vec::new()).await, None);
+        assert!(!default_path(&dir).exists());
     }
 
     /// The loaded entries survive a later write of the same run (the prime
@@ -452,11 +501,11 @@ mod tests {
         let a = public([93, 184, 216, 5], 6881);
         let b = public([93, 184, 216, 6], 6881);
         let now = unix_now_secs();
-        write_entries(&dir, as_fresh(&[stored(a, now)], now), true).await;
+        let _ = write_entries(&dir, as_fresh(&[stored(a, now)], now), true).await;
         let loaded = warm_candidates(&dir).await;
         assert_eq!(loaded, vec![a], "the persisted candidate loads");
         // A joined-close write: a spontaneous one right after the first write is gated.
-        write_entries(&dir, as_fresh(&[stored(b, now)], unix_now_secs()), true).await;
+        let _ = write_entries(&dir, as_fresh(&[stored(b, now)], unix_now_secs()), true).await;
         let path = default_path(&dir);
         let loaded = read_cache(&path, unix_now_secs(), PERSIST_POLICY);
         assert_eq!(loaded.entries.len(), 2, "the loaded entry is not lost");
@@ -469,7 +518,7 @@ mod tests {
         let dir = unique_dir("slow");
         let a = public([93, 184, 216, 7], 6881);
         let now = unix_now_secs();
-        write_entries(&dir, as_fresh(&[stored(a, now)], now), true).await;
+        let _ = write_entries(&dir, as_fresh(&[stored(a, now)], now), true).await;
         assert!(arm_slow_read_for_test(&dir), "the hook arms once");
         let dropped = warm_candidates(&dir).await;
         disarm_slow_read_for_test(&dir);
