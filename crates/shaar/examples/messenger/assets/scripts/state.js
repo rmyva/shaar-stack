@@ -167,8 +167,13 @@ export function openConversation(addressId, contactId) {
       messages: [],
       hasMore: false,
       error: null,
+      draft: '',
     };
     state.conversations = Object.assign({}, state.conversations, { [key]: entry });
+  } else if (state.conversations[key].gone) {
+    state.conversations = Object.assign({}, state.conversations, {
+      [key]: Object.assign({}, state.conversations[key], { gone: false }),
+    });
   }
   state.route = 'conversation';
   state.routeParams = { addressId, contactId };
@@ -187,6 +192,16 @@ export function setConversation(key, change) {
     [key]: Object.assign({}, previous, change),
   });
   notify();
+}
+
+/* The unsent draft of one conversation; typing one does not repaint the screen. */
+export function setDraft(addressId, contactId, text) {
+  const key = addressId + ':' + contactId;
+  const previous = state.conversations[key];
+  if (!previous || previous.draft === text) return;
+  state.conversations = Object.assign({}, state.conversations, {
+    [key]: Object.assign({}, previous, { draft: text }),
+  });
 }
 
 /* Tells the core that the page is loaded; also the retry of a failed first load. */
@@ -277,6 +292,19 @@ export function command(intent) {
   });
 }
 
+/* A draft goes with its contact or address: the entry of a conversation whose place is gone
+   sets it aside, for a move that is announced after the list that no longer has the contact. */
+function dropDrafts(keep) {
+  let next = null;
+  for (const key of Object.keys(state.conversations)) {
+    const entry = state.conversations[key];
+    if (entry.gone || keep(entry)) continue;
+    if (!next) next = Object.assign({}, state.conversations);
+    next[key] = Object.assign({}, entry, { gone: true, draft: '', aside: entry.draft || '' });
+  }
+  if (next) state.conversations = next;
+}
+
 export function applyEvent(event) {
   if (!event || typeof event !== 'object' || typeof event.type !== 'string') return false;
   switch (event.type) {
@@ -293,6 +321,8 @@ export function applyEvent(event) {
         if (state.requests[address.id]) kept[address.id] = state.requests[address.id];
       }
       state.requests = kept;
+      const ids = new Set(state.addresses.items.map((address) => address.id));
+      dropDrafts((held) => ids.has(held.addressId));
       notify();
       return true;
     }
@@ -307,6 +337,8 @@ export function applyEvent(event) {
         error: null,
       };
       state.contacts = Object.assign({}, state.contacts, { [event.address_id]: entry });
+      const ids = new Set(entry.items.map((contact) => contact.id));
+      dropDrafts((held) => held.addressId !== event.address_id || ids.has(held.contactId));
       notify();
       return true;
     }
@@ -320,6 +352,7 @@ export function applyEvent(event) {
         messages: [],
         hasMore: false,
         error: null,
+        draft: '',
       };
       const incoming = Array.isArray(event.messages) ? event.messages : [];
       const cached = previous.messages || [];
@@ -527,9 +560,16 @@ function moveConversation(fromKey, toKey, to) {
       entry.messages = boundedMessages(mergeMessages(old.messages, there.messages));
       entry.status = 'ready';
     } else {
-      entry = there;
+      entry = Object.assign({}, there);
     }
   }
+  entry = Object.assign({}, entry, {
+    draft: old.draft || old.aside || (there && there.draft) || '',
+    aside: '',
+    gone: false,
+    // Where the conversation was, for an answer to something sent from there.
+    was: (old.was || []).concat(fromKey),
+  });
   const next = Object.assign({}, state.conversations, { [toKey]: entry });
   delete next[fromKey];
   state.conversations = next;

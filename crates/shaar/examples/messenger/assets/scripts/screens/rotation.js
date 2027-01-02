@@ -61,6 +61,20 @@ export function createRotationScreen() {
   const root = el('section', { class: 'screen screen-rotation' });
   const progress = createProgress(() => render(getState()), startAgain);
   let problem = null;
+  /* Kept across renders: a select that leaves the page closes its open list. */
+  const title = screenTitle(t('screen.rotation.title'));
+  const intro = el('p', { class: 'hint-text' });
+  const addressLabel = el('label', { class: 'field-label', for: 'rotation-address' });
+  const addressSelect = el('select', {
+    id: 'rotation-address',
+    class: 'select-input',
+    'data-focus': 'rotation:address',
+    onChange: (event) => changeAddress(event.target.value),
+  });
+  const addressField = el('div', { class: 'field' }, [addressLabel, addressSelect]);
+  const assignRows = new Map();
+  const groupLegend = el('legend', { class: 'fieldset-legend' });
+  const groupFieldset = el('fieldset', { class: 'fieldset' }, [groupLegend]);
 
   function codeOf(error) {
     return error && error.code ? error.code : 'internal';
@@ -289,58 +303,124 @@ export function createRotationScreen() {
     return panel;
   }
 
+  function setText(node, text) {
+    if (node.textContent !== text) node.textContent = text;
+  }
+
+  /* Keeps the wanted children in order; anything else leaves the parent. */
+  function placeNodes(parent, desired) {
+    const keep = new Set(desired);
+    for (const child of Array.from(parent.childNodes)) {
+      if (!keep.has(child)) parent.removeChild(child);
+    }
+    let cursor = parent.firstChild;
+    for (const node of desired) {
+      if (node === cursor) cursor = cursor.nextSibling;
+      else parent.insertBefore(node, cursor);
+    }
+  }
+
+  /* The options are replaced only when the addresses themselves changed. */
+  function updateAddressPicker(items, addressId) {
+    setText(addressLabel, t('rotation.address_label'));
+    const same = addressSelect.childNodes.length === items.length
+      && items.every((address, at) => addressSelect.childNodes[at].value === address.id);
+    if (!same) {
+      clear(addressSelect);
+      for (const address of items) addressSelect.appendChild(el('option', { value: address.id, dir: 'auto' }));
+    }
+    items.forEach((address, at) => {
+      setText(addressSelect.childNodes[at], address.name || t('common.unknown'));
+    });
+    const wanted = addressId || '';
+    if (addressSelect.value !== wanted) addressSelect.value = wanted;
+  }
+
+  /* One row per chosen contact lives on, so an open group list stays open. */
+  function updateGroups(contacts, rotation, chosenSet) {
+    setText(groupLegend, t('rotation.mode.partition'));
+    const rows = [];
+    for (const contact of contacts) {
+      if (!chosenSet.has(contact.id)) continue;
+      let entry = assignRows.get(contact.id);
+      if (!entry) {
+        const name = peerText('span', '', 'assign-name');
+        const select = el('select', {
+          id: uniqueId('rotation-group'),
+          class: 'select-input',
+          'data-focus': 'rotation:group:' + contact.id,
+          onChange: (event) => assignGroup(contact.id, Number(event.target.value)),
+        });
+        const row = el('div', { class: 'assign-row' }, [name, select]);
+        entry = { row, name, select };
+        assignRows.set(contact.id, entry);
+      }
+      const label = contact.name || t('common.unknown');
+      setText(entry.name, label);
+      const aria = t('rotation.group_for', { name: label });
+      if (entry.select.getAttribute('aria-label') !== aria) entry.select.setAttribute('aria-label', aria);
+      if (entry.select.childNodes.length !== rotation.groupCount) {
+        clear(entry.select);
+        for (let number = 1; number <= rotation.groupCount; number += 1) {
+          entry.select.appendChild(el('option', { value: String(number), text: t('rotation.group', { number }) }));
+        }
+      }
+      for (let number = 1; number <= rotation.groupCount; number += 1) {
+        setText(entry.select.childNodes[number - 1], t('rotation.group', { number }));
+      }
+      const wanted = String(rotation.assignments[contact.id] || 1);
+      if (entry.select.value !== wanted) entry.select.value = wanted;
+      rows.push(entry.row);
+    }
+    return rows;
+  }
+
   function render(state) {
     const addresses = state.addresses || { status: 'loading', items: [] };
     const items = Array.isArray(addresses.items) ? addresses.items : [];
     const rotation = state.rotation || defaultRotation(null);
     paint(root, () => {
-      clear(root);
-      root.appendChild(screenTitle(t('screen.rotation.title')));
-      root.appendChild(el('p', { class: 'hint-text', text: t('rotation.intro') }));
+      setText(title, t('screen.rotation.title'));
+      setText(intro, t('rotation.intro'));
+      const nodes = [title, intro];
       // Shown first and always: the plan below may have nothing left to offer.
       const started = progress.render(state);
-      if (started) root.appendChild(started);
+      if (started) nodes.push(started);
       if (addresses.status === 'loading') {
-        root.appendChild(loadingPanel(t('addresses.loading')));
+        nodes.push(loadingPanel(t('addresses.loading')));
+        placeNodes(root, nodes);
         return;
       }
       if (addresses.status === 'error') {
         const error = addresses.error || {};
-        root.appendChild(errorPanel(codeOf(error), error.retry));
+        nodes.push(errorPanel(codeOf(error), error.retry));
+        placeNodes(root, nodes);
         return;
       }
       if (items.length === 0) {
-        root.appendChild(emptyPanel(t('rotation.no_addresses')));
+        nodes.push(emptyPanel(t('rotation.no_addresses')));
+        placeNodes(root, nodes);
         return;
       }
-      const addressSelect = el('select', {
-        id: 'rotation-address',
-        class: 'select-input',
-        'data-focus': 'rotation:address',
-        onChange: (event) => changeAddress(event.target.value),
-      });
-      for (const address of items) {
-        addressSelect.appendChild(el('option', { value: address.id, dir: 'auto', text: address.name || t('common.unknown') }));
-      }
-      addressSelect.value = rotation.addressId;
-      root.appendChild(el('div', { class: 'field' }, [
-        el('label', { class: 'field-label', for: 'rotation-address', text: t('rotation.address_label') }),
-        addressSelect,
-      ]));
+      updateAddressPicker(items, rotation.addressId);
+      nodes.push(addressField);
       const entry = state.contacts ? state.contacts[rotation.addressId] : null;
       if (!entry || entry.status === 'loading') {
-        root.appendChild(loadingPanel(t('contacts.loading')));
+        nodes.push(loadingPanel(t('contacts.loading')));
+        placeNodes(root, nodes);
         return;
       }
       if (entry.status === 'error') {
         const error = entry.error || {};
-        root.appendChild(errorPanel(codeOf(error), error.retry));
+        nodes.push(errorPanel(codeOf(error), error.retry));
+        placeNodes(root, nodes);
         return;
       }
       const contacts = Array.isArray(entry.items) ? entry.items : [];
       const activeCount = contacts.filter((contact) => contact.state === 'active').length;
       if (contacts.length === 0 || activeCount === 0) {
-        root.appendChild(emptyPanel(t('rotation.no_contacts')));
+        nodes.push(emptyPanel(t('rotation.no_contacts')));
+        placeNodes(root, nodes);
         return;
       }
       const chosenSet = new Set(rotation.chosen);
@@ -372,7 +452,7 @@ export function createRotationScreen() {
         chooseList.appendChild(el('li', { class: 'check-row' }, [box, label]));
       }
       chooseFieldset.appendChild(chooseList);
-      root.appendChild(chooseFieldset);
+      nodes.push(chooseFieldset);
       const modeFieldset = el('fieldset', { class: 'fieldset' }, [
         el('legend', { class: 'fieldset-legend', text: t('rotation.mode_label') }),
       ]);
@@ -400,32 +480,10 @@ export function createRotationScreen() {
         modeFieldset.appendChild(el('p', { class: 'warning-text', role: 'note', text: t('rotation.shared_key_note') }));
       }
       modeFieldset.appendChild(el('p', { class: 'warning-text', role: 'note', text: t('rotation.old_key_note') }));
-      root.appendChild(modeFieldset);
+      nodes.push(modeFieldset);
       if (rotation.mode === 'partition' && rotation.chosen.length > 0) {
-        const groupFieldset = el('fieldset', { class: 'fieldset' }, [
-          el('legend', { class: 'fieldset-legend', text: t('rotation.mode.partition') }),
-        ]);
-        for (const contact of contacts) {
-          if (!chosenSet.has(contact.id)) continue;
-          const name = contact.name || t('common.unknown');
-          const selectId = uniqueId('rotation-group');
-          const assign = el('select', {
-            id: selectId,
-            class: 'select-input',
-            'aria-label': t('rotation.group_for', { name }),
-            'data-focus': 'rotation:group:' + contact.id,
-            onChange: (event) => assignGroup(contact.id, Number(event.target.value)),
-          });
-          for (let number = 1; number <= rotation.groupCount; number += 1) {
-            assign.appendChild(el('option', { value: String(number), text: t('rotation.group', { number }) }));
-          }
-          assign.value = String(rotation.assignments[contact.id] || 1);
-          groupFieldset.appendChild(el('div', { class: 'assign-row' }, [
-            peerText('span', name, 'assign-name'),
-            assign,
-          ]));
-        }
-        groupFieldset.appendChild(el('div', { class: 'card-actions' }, [
+        const rows = updateGroups(contacts, rotation, chosenSet);
+        const actions = el('div', { class: 'card-actions' }, [
           button(t('rotation.add_group'), {
             variant: 'secondary',
             icon: 'plus',
@@ -433,11 +491,12 @@ export function createRotationScreen() {
             busy: rotation.groupCount >= MAX_ROTATION_GROUPS,
             onClick: () => addGroup(),
           }),
-        ]));
-        root.appendChild(groupFieldset);
+        ]);
+        placeNodes(groupFieldset, [groupLegend, ...rows, actions]);
+        nodes.push(groupFieldset);
       }
       if (problem) {
-        root.appendChild(el('p', { class: 'field-error', role: 'alert', text: problem }));
+        nodes.push(el('p', { class: 'field-error', role: 'alert', text: problem }));
       }
       const previewLoading = rotation.status === 'loading';
       const previewButton = button(previewLoading ? t('rotation.previewing') : t('rotation.preview'), {
@@ -447,18 +506,19 @@ export function createRotationScreen() {
         onClick: () => requestPreview(),
       });
       previewButton.classList.add('rotation-preview-button');
-      root.appendChild(el('div', { class: 'card-actions' }, [previewButton]));
-      if (previewLoading) root.appendChild(loadingPanel(t('rotation.previewing')));
+      nodes.push(el('div', { class: 'card-actions' }, [previewButton]));
+      if (previewLoading) nodes.push(loadingPanel(t('rotation.previewing')));
       else if (rotation.status === 'error' && rotation.error) {
-        root.appendChild(refusalPanel(rotation.error, contacts, () => requestPreview()));
+        nodes.push(refusalPanel(rotation.error, contacts, () => requestPreview()));
       }
       const refused = state.rotationStart;
       // No retry button: the user starts again from a preview.
       if (refused.status === 'error' && refused.addressId === rotation.addressId) {
-        root.appendChild(refusalPanel(refused, contacts));
+        nodes.push(refusalPanel(refused, contacts));
       }
-      if (rotation.preview) root.appendChild(renderPreview(contacts, rotation.preview));
-      else if (rotation.status === 'idle') root.appendChild(emptyPanel(t('rotation.preview_empty')));
+      if (rotation.preview) nodes.push(renderPreview(contacts, rotation.preview));
+      else if (rotation.status === 'idle') nodes.push(emptyPanel(t('rotation.preview_empty')));
+      placeNodes(root, nodes);
     });
   }
 

@@ -148,6 +148,49 @@ async fn contacts_of_one_group_share_a_new_key() {
 }
 
 #[tokio::test]
+async fn new_addresses_get_distinct_names_within_the_limit() {
+    let mut scene = Scene::new(107).await;
+    let long = "x".repeat(64);
+    let name = DisplayName::new(&long).expect("the name is valid");
+    scene.app.send(Action::AddressRename {
+        address_id: page_address(1),
+        name,
+    });
+    until(&mut scene.app, |body| {
+        matches!(body, EventBody::Addresses(view)
+            if view.addresses.len() == 1 && view.addresses[0].name.as_str() == long)
+    })
+    .await;
+    scene
+        .app
+        .send(rotation_start(&[1, 2], Grouping::PerContact));
+    let mut labels = Vec::new();
+    until(&mut scene.app, |body| {
+        if let EventBody::Addresses(view) = body
+            && view.addresses.len() == 3
+        {
+            labels = view
+                .addresses
+                .iter()
+                .map(|address| address.name.as_str().to_owned())
+                .collect();
+            return true;
+        }
+        false
+    })
+    .await;
+    assert_eq!(labels.len(), 3);
+    let mut unique = labels.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 3, "{labels:?}");
+    for label in &labels {
+        assert!(label.chars().count() <= 64, "{label}");
+    }
+    scene.end().await;
+}
+
+#[tokio::test]
 async fn a_partition_makes_one_key_for_each_of_its_groups() {
     let mut scene = Scene::new(103).await;
     let groups = vec![

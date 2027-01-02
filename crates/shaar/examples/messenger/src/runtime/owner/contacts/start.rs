@@ -5,6 +5,7 @@
 //! crash between the steps leaves unused key files, or a rotation that the next run cancels,
 //! or addresses that the next run starts and advances.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use shaar::identity::Identity;
@@ -24,6 +25,7 @@ use crate::bridge::{
 use crate::core::contacts::{ContactId, ContactPhase, KeyLabel, TrustState};
 use crate::core::rotation::has_room;
 use crate::core::state::{AddressId, Command, MAX_ADDRESSES, Model, RunState};
+use crate::core::{DISPLAY_NAME_MAX, DisplayName};
 use crate::runtime::data::{KeyStore, StoreError};
 use crate::runtime::errors::preview;
 
@@ -45,6 +47,25 @@ fn group_count(grouping: &Grouping, chosen: usize) -> usize {
         Grouping::OneNewKey => 1,
         Grouping::PerContact => chosen,
         Grouping::Partition(groups) => groups.len(),
+    }
+}
+
+/// A distinct name for a new address: the source name and the first free number that
+/// fits the display-name limit.
+fn new_label(base: &str, used: &mut BTreeSet<String>) -> Result<DisplayName, ErrorCode> {
+    let characters: Vec<char> = base.chars().collect();
+    let mut number = 2u64;
+    loop {
+        let suffix = format!(" {number}");
+        let room = DISPLAY_NAME_MAX.saturating_sub(suffix.chars().count());
+        let stem: String = characters.iter().take(room).collect();
+        let candidate = format!("{}{suffix}", stem.trim_end());
+        if !used.contains(&candidate) {
+            let label = DisplayName::new(&candidate).map_err(|_| ErrorCode::Internal)?;
+            used.insert(candidate);
+            return Ok(label);
+        }
+        number += 1;
     }
 }
 
@@ -387,7 +408,12 @@ impl<E: Env> Owner<E> {
         let Some(source) = self.model.address(choice.source) else {
             return Err(ErrorCode::UnknownAddress);
         };
-        let label = source.label().clone();
+        let base = source.label().as_str().to_owned();
+        let mut used: BTreeSet<String> = self
+            .model
+            .addresses()
+            .map(|address| address.label().as_str().to_owned())
+            .collect();
         let mut model: Model = self.model.clone();
         // Saved with the new addresses, before anything can be offered: a journal that is
         // gone later is then missed, and one without this flag holds only an orphan.
@@ -397,9 +423,10 @@ impl<E: Env> Owner<E> {
         let mut new = Vec::with_capacity(made.len());
         for (at, (key_label, identity)) in (0..).zip(made) {
             let id = AddressId::new(self.lifecycle.next_id.saturating_add(at));
+            let label = new_label(&base, &mut used)?;
             let add = Command::AddAddress {
                 id,
-                label: label.clone(),
+                label,
                 key: PeerKey::of(identity),
                 key_label: key_label.clone(),
             };

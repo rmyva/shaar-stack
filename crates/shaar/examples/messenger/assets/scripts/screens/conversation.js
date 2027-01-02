@@ -1,4 +1,4 @@
-import { command, getState, loadConversation, markRead, setRoute } from '../state.js';
+import { command, getState, loadConversation, markRead, setDraft, setRoute } from '../state.js';
 import { DIRECTION_KEYS, MESSAGE_STATE_KEYS, t } from '../strings/index.js';
 import {
   button,
@@ -195,6 +195,8 @@ export function createConversationScreen() {
 
   function onDraftInput(event) {
     draft = event.target.value;
+    const params = getState().routeParams || {};
+    writeDraft(params.addressId, params.contactId, draft);
     if (sendError && sendError.text) sendError = null;
     refreshComposer();
   }
@@ -241,6 +243,20 @@ export function createConversationScreen() {
     }
   }
 
+  /* The conversation of the contact where it is now: it may have moved meanwhile. */
+  function conversationOf(addressId, contactId) {
+    const conversations = getState().conversations || {};
+    const key = addressId + ':' + contactId;
+    return conversations[key]
+      || Object.values(conversations).find((entry) => entry.was && entry.was.includes(key))
+      || null;
+  }
+
+  function writeDraft(addressId, contactId, text) {
+    const held = conversationOf(addressId, contactId);
+    if (held) setDraft(held.addressId, contactId, text);
+  }
+
   function sendMessage(retrying = false) {
     if (sending) return;
     const state = getState();
@@ -264,9 +280,15 @@ export function createConversationScreen() {
     }
     sending = true;
     sendError = null;
-    refreshComposer();
     // The same text keeps its id until the core has answered: a repeat is not a second message.
     if (!attempt || attempt.text !== text) attempt = { text, id: newMessageId() };
+    // A retry takes the text out of the box too, unless something else was typed over it.
+    if (!retrying || draft === text) {
+      draft = '';
+      if (textarea) textarea.value = '';
+      writeDraft(addressId, contactId, '');
+    }
+    refreshComposer();
     command({
       cmd: 'send_text',
       address_id: addressId,
@@ -277,16 +299,22 @@ export function createConversationScreen() {
       if (talk !== talkAtSend) return;
       sending = false;
       attempt = null;
-      if (draft === text && textarea) {
-        draft = '';
-        textarea.value = '';
-      }
       sendError = null;
       refreshComposer();
     }).catch((error) => {
       if (talk !== talkAtSend) return;
       sending = false;
       sendError = { code: error && error.code ? error.code : 'internal' };
+      // The text comes back where the conversation is now, unless something newer is there or
+      // the contact is gone. This screen may have been left meanwhile.
+      const held = conversationOf(addressId, contactId);
+      if (attempt && held && !held.gone && !held.draft) {
+        setDraft(held.addressId, contactId, attempt.text);
+        if (!draft) {
+          draft = attempt.text;
+          if (textarea) textarea.value = draft;
+        }
+      }
       refreshComposer();
     });
   }
@@ -535,10 +563,11 @@ export function createConversationScreen() {
       if (key !== currentKey) {
         const moved = currentKey !== null && params.movedFrom === currentKey;
         currentKey = key;
+        const held = state.conversations ? state.conversations[key] : null;
+        draft = held && typeof held.draft === 'string' ? held.draft : '';
         if (!moved) {
           talk += 1;
           lastLanguage = null;
-          draft = '';
           sending = false;
           attempt = null;
           sendError = null;

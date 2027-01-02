@@ -35,6 +35,51 @@ export function createAddContactScreen() {
   let addBusy = false;
   let addError = null;
 
+  /* Kept across renders: a select that leaves the page closes its open list. */
+  const importedCard = el('div', { class: 'card imported-card' });
+  const addressLabel = el('label', { class: 'field-label', for: 'add-contact-address' });
+  const addressSelect = el('select', {
+    id: 'add-contact-address',
+    class: 'select-input',
+    'data-focus': 'add:address',
+    onChange: (event) => { addressChoice = event.target.value; },
+  });
+  const addressField = el('div', { class: 'field' }, [addressLabel, addressSelect]);
+
+  /* Puts `desired` children into `parent` in order; a child already in its place stays attached. */
+  function placeNodes(parent, desired) {
+    const keep = new Set(desired);
+    for (let child = parent.firstChild; child;) {
+      const next = child.nextSibling;
+      if (!keep.has(child)) parent.removeChild(child);
+      child = next;
+    }
+    let cursor = parent.firstChild;
+    for (const node of desired) {
+      if (node === cursor) {
+        cursor = cursor.nextSibling;
+        continue;
+      }
+      parent.insertBefore(node, cursor);
+    }
+  }
+
+  /* The address picker: options are replaced only when the addresses themselves changed. */
+  function updateAddressPicker(items, chosen) {
+    addressLabel.textContent = t('add_contact.address_label');
+    const same = addressSelect.childNodes.length === items.length
+      && items.every((address, at) => addressSelect.childNodes[at].value === address.id);
+    if (!same) {
+      clear(addressSelect);
+      for (const address of items) addressSelect.appendChild(el('option', { value: address.id, dir: 'auto' }));
+    }
+    items.forEach((address, at) => {
+      const text = address.name || t('common.unknown');
+      if (addressSelect.childNodes[at].textContent !== text) addressSelect.childNodes[at].textContent = text;
+    });
+    if (addressSelect.value !== chosen) addressSelect.value = chosen;
+  }
+
   // One element for all renders, so that the picture keeps playing.
   const video = el('video', { class: 'scan-view', autoplay: true, playsinline: true });
   video.muted = true;
@@ -198,10 +243,10 @@ export function createAddContactScreen() {
   }
 
   function renderImported(items, state, imported) {
-    const panel = el('div', { class: 'card imported-card' });
-    panel.appendChild(el('h3', { class: 'field-label', text: t('add_contact.fingerprint_label') }));
-    panel.appendChild(monoText('p', imported.fingerprint || '', 'fingerprint'));
-    panel.appendChild(el('p', { class: 'hint-text', text: t('add_contact.fingerprint_hint') }));
+    const children = [];
+    children.push(el('h3', { class: 'field-label', text: t('add_contact.fingerprint_label') }));
+    children.push(monoText('p', imported.fingerprint || '', 'fingerprint'));
+    children.push(el('p', { class: 'hint-text', text: t('add_contact.fingerprint_hint') }));
     const errorSlot = el('div', { class: 'add-error-slot' });
     const nameId = 'add-contact-name';
     const nameInput = el('input', {
@@ -222,30 +267,17 @@ export function createAddContactScreen() {
       },
     });
     nameInput.value = nameDraft;
-    panel.appendChild(el('div', { class: 'field' }, [
+    children.push(el('div', { class: 'field' }, [
       el('label', { class: 'field-label', for: nameId, text: t('add_contact.name_label') }),
       nameInput,
     ]));
     if (items.length === 0) {
-      if (state.addresses && state.addresses.status === 'loading') panel.appendChild(loadingPanel(t('addresses.loading')));
-      else panel.appendChild(emptyPanel(t('add_contact.no_addresses')));
+      if (state.addresses && state.addresses.status === 'loading') children.push(loadingPanel(t('addresses.loading')));
+      else children.push(emptyPanel(t('add_contact.no_addresses')));
     } else {
-      const selectId = 'add-contact-address';
-      const select = el('select', {
-        id: selectId,
-        class: 'select-input',
-        'data-focus': 'add:address',
-        onChange: (event) => { addressChoice = event.target.value; },
-      });
-      for (const address of items) {
-        select.appendChild(el('option', { value: address.id, dir: 'auto', text: address.name || t('common.unknown') }));
-      }
-      select.value = addressChoice;
-      panel.appendChild(el('div', { class: 'field' }, [
-        el('label', { class: 'field-label', for: selectId, text: t('add_contact.address_label') }),
-        select,
-      ]));
-      panel.appendChild(el('div', { class: 'card-actions' }, [
+      updateAddressPicker(items, addressChoice);
+      children.push(addressField);
+      children.push(el('div', { class: 'card-actions' }, [
         button(addBusy ? t('common.working') : t('add_contact.confirm'), {
           variant: 'primary',
           icon: 'plus',
@@ -255,9 +287,10 @@ export function createAddContactScreen() {
         }),
       ]));
     }
-    panel.appendChild(errorSlot);
+    children.push(errorSlot);
     fillErrorSlot(errorSlot, addError, () => addContact());
-    return panel;
+    placeNodes(importedCard, children);
+    return importedCard;
   }
 
   function render(state) {
@@ -270,8 +303,7 @@ export function createAddContactScreen() {
         : (items.length ? items[0].id : null);
     }
     paint(root, () => {
-      clear(root);
-      root.appendChild(screenTitle(t('screen.add_contact.title')));
+      const children = [screenTitle(t('screen.add_contact.title'))];
       const codeId = 'add-contact-code';
       const codeArea = el('textarea', {
         id: codeId,
@@ -318,12 +350,13 @@ export function createAddContactScreen() {
           }),
         ]),
       ]);
-      root.appendChild(codeCard);
+      children.push(codeCard);
       const scan = renderScan();
-      if (scan) root.appendChild(scan);
-      if (checkBusy) root.appendChild(loadingPanel(t('common.loading')));
-      if (checkError) root.appendChild(errorPanel(checkError.code, checkError.retry));
-      if (imported.status === 'ready') root.appendChild(renderImported(items, state, imported));
+      if (scan) children.push(scan);
+      if (checkBusy) children.push(loadingPanel(t('common.loading')));
+      if (checkError) children.push(errorPanel(checkError.code, checkError.retry));
+      if (imported.status === 'ready') children.push(renderImported(items, state, imported));
+      placeNodes(root, children);
     });
   }
 
