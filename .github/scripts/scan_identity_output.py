@@ -45,10 +45,6 @@ def seeds() -> Tuple[bytes, ...]:
     )
 
 
-def debug_form(seed: bytes) -> bytes:
-    return ("[" + ", ".join(str(value) for value in seed) + "]").encode("ascii")
-
-
 def contains_debug_array(data: bytes, seed: bytes) -> bool:
     expected = list(seed)
     start = 0

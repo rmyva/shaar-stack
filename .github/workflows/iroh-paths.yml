@@ -1,5 +1,9 @@
 # Workflow for the standalone iroh-paths probe package (narrow baseline substage).
 #
+# Run by hand at each transport update: the engineer runs this workflow once for
+# every update of the transport dependencies; the pull_request path also runs it
+# for a change to the probe or to this file.
+#
 # The probe is NOT a workspace member: it lives under .github/probes/iroh-paths/
 # with its own Cargo.toml. This workflow runs ONLY the baseline substage test:
 # custom-only authenticated bootstrap + stream echo + wire/delivered counters +

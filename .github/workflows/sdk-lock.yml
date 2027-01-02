@@ -7,23 +7,20 @@ on:
         description: Reviewed candidate commit in this repository
         required: true
         type: string
-      direct_feedback:
-        description: Run the reviewed process lifecycle cases instead of resolving a lockfile
+      mode:
+        description: What this dispatch does
         required: false
-        type: boolean
-        default: false
-      controlled_network_preflight:
-        description: Inspect preinstalled network tools without root, product builds or lock generation
-        required: false
-        type: boolean
-        default: false
-      controlled_network_matrix:
-        description: Run one group of bounded privileged product cases and the cleanup controls on this disposable runner
-        required: false
-        type: boolean
-        default: false
+        type: choice
+        options:
+          - lock
+          - direct_feedback
+          - controlled_network_preflight
+          - controlled_network_matrix
+          - public_smoke
+          - resource_measurement
+        default: lock
       controlled_network_group:
-        description: Case group of the privileged matrix (base, nat, faults, punch, mapped, shifted, chain or peer); used only with controlled_network_matrix
+        description: Case group of the privileged matrix (base, nat, faults, punch, mapped, shifted, chain or peer); used only in mode controlled_network_matrix
         required: false
         type: choice
         options:
@@ -36,43 +33,37 @@ on:
           - chain
           - peer
         default: base
-      public_smoke:
-        description: Bounded live smoke over public networks (needs a recorded approval and the contract digest below; the libp2p relay is optional and the products run relay-less over DHT and Yggdrasil without one)
-        required: false
-        type: boolean
-        default: false
       public_smoke_contract_sha256:
-        description: SHA-256 of .github/probes/public-smoke/contract.json at source_revision
+        description: SHA-256 of .github/probes/public-smoke/contract.json at source_revision; used only in mode public_smoke
         required: false
         type: string
         default: ''
-      resource_measurement:
-        description: Run the bounded P14 loopback resource measurement of release products (no lock, no public network)
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 jobs:
+  # Serves every mode: the shared pre-checkout revision check.
+  validate:
+    name: Validate the reviewed source revision
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Validate the reviewed source revision before checkout
+        env:
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+        shell: bash
+        run: '[[ $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]'
+
   resolve:
-    if: ${{ !inputs.direct_feedback && !inputs.controlled_network_preflight && !inputs.controlled_network_matrix && !inputs.resource_measurement && !inputs.public_smoke }}
+    needs: validate
+    if: ${{ inputs.mode == 'lock' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       RUSTUP_TOOLCHAIN: "1.99.1"
       SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
-      - name: Validate the reviewed source revision before checkout
-        run: |
-          set -euo pipefail
-          python3 -I - <<'PYTHON'
-          import os
-          import re
-          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"]):
-              raise SystemExit("source_revision must be an exact reviewed 40-hex SHA")
-          PYTHON
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ inputs.source_revision }}
@@ -96,7 +87,8 @@ jobs:
           if-no-files-found: error
 
   direct-feedback:
-    if: ${{ inputs.direct_feedback && !inputs.controlled_network_preflight && !inputs.controlled_network_matrix && !inputs.public_smoke }}
+    needs: validate
+    if: ${{ inputs.mode == 'direct_feedback' }}
     name: Process feedback (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -108,9 +100,6 @@ jobs:
       RUSTUP_TOOLCHAIN: "1.99.1"
       SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
-      - name: Validate the reviewed source revision before checkout
-        shell: bash
-        run: '[[ $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ inputs.source_revision }}
@@ -126,7 +115,7 @@ jobs:
       - name: Structural limits
         run: python -I -X utf8 .github/scripts/check_structure.py
       - name: Structural guard tests
-        run: python -I -X utf8 -m unittest discover -s .github/scripts/tests
+        run: python -I .github/ci/workspace.py counted python -I -X utf8 -m unittest discover -s .github/scripts/tests
       - name: Prepare current reviewed product sources without lock generation
         uses: ./.github/actions/prepare-sources
         with:
@@ -153,29 +142,21 @@ jobs:
           if-no-files-found: error
 
   controlled-network-tools:
-    if: ${{ inputs.controlled_network_preflight }}
+    needs: validate
+    if: ${{ inputs.mode == 'controlled_network_preflight' }}
     name: Network tools only (unprivileged; not product proof)
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Validate exclusive tool preflight and source
-        env:
-          SOURCE_REVISION: ${{ inputs.source_revision }}
-          DIRECT_FEEDBACK: ${{ inputs.direct_feedback }}
-        run: |
-          python3 -I - <<'PYTHON'
-          import os
-          import re
-          if os.environ["DIRECT_FEEDBACK"] != "false":
-              raise SystemExit("tool preflight excludes product and lock modes")
-          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"]):
-              raise SystemExit("source_revision must be an exact reviewed 40-hex SHA")
-          PYTHON
       - name: Checkout tool preflight source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           ref: ${{ inputs.source_revision }}
           persist-credentials: false
+      - name: Verify checked-out source revision
+        env:
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
       - name: Inspect preinstalled tools without privilege
         env:
           SOURCE_REVISION: ${{ inputs.source_revision }}
@@ -189,27 +170,14 @@ jobs:
           if-no-files-found: error
 
   controlled-network-matrix:
-    if: ${{ inputs.controlled_network_matrix && !inputs.controlled_network_preflight && !inputs.direct_feedback }}
+    needs: validate
+    if: ${{ inputs.mode == 'controlled_network_matrix' }}
     name: Controlled NAT matrix (privileged namespaces; disposable runner only)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       RUSTUP_TOOLCHAIN: "1.99.1"
     steps:
-      - name: Validate exclusive controlled-network request and source
-        env:
-          SOURCE_REVISION: ${{ inputs.source_revision }}
-          DIRECT_FEEDBACK: ${{ inputs.direct_feedback }}
-          PREFLIGHT: ${{ inputs.controlled_network_preflight }}
-        run: |
-          python3 -I - <<'PYTHON'
-          import os
-          import re
-          if os.environ["DIRECT_FEEDBACK"] != "false" or os.environ["PREFLIGHT"] != "false":
-              raise SystemExit("the privileged matrix excludes lock, process and tool-preflight modes")
-          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"]):
-              raise SystemExit("source_revision must be an exact reviewed 40-hex SHA")
-          PYTHON
       - name: Checkout the exact reviewed source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -262,28 +230,21 @@ jobs:
           if-no-files-found: error
 
   public-smoke-plan:
-    if: ${{ inputs.public_smoke }}
+    needs: validate
+    if: ${{ inputs.mode == 'public_smoke' }}
     name: Public smoke plan (validation only; no public network contact)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Validate the exact dispatch inputs
         env:
-          SOURCE_REVISION: ${{ inputs.source_revision }}
           CONTRACT_SHA256: ${{ inputs.public_smoke_contract_sha256 }}
-          DIRECT_FEEDBACK: ${{ inputs.direct_feedback }}
-          PREFLIGHT: ${{ inputs.controlled_network_preflight }}
-          MATRIX: ${{ inputs.controlled_network_matrix }}
         run: |
           python3 -I - <<'PYTHON'
           import os
           import re
-          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"]):
-              raise SystemExit("source_revision must be an exact reviewed 40-hex SHA")
           if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
               raise SystemExit("re-running is forbidden: one run per dispatch")
-          if any(os.environ[name] != "false" for name in ("DIRECT_FEEDBACK", "PREFLIGHT", "MATRIX")):
-              raise SystemExit("the public smoke excludes the other dispatch modes")
           if not re.fullmatch(r"[0-9a-f]{64}", os.environ["CONTRACT_SHA256"]):
               raise SystemExit("public_smoke_contract_sha256 must be 64 lowercase hex characters")
           PYTHON
@@ -300,20 +261,17 @@ jobs:
         with:
           python-version: "3.11"
       - name: Unit-test the smoke harness (pure; no network)
-        run: python -I -m unittest discover -s .github/probes/public-smoke/tests -p "test_*.py"
+        run: python -I .github/ci/workspace.py counted python -I -m unittest discover -s .github/probes/public-smoke/tests -p "test_*.py"
       - name: Validate the contract, recorded approval and meter availability
         env:
           SOURCE_REVISION: ${{ inputs.source_revision }}
           CONTRACT_SHA256: ${{ inputs.public_smoke_contract_sha256 }}
-          PUBLIC_SMOKE: ${{ inputs.public_smoke }}
-          DIRECT_FEEDBACK: ${{ inputs.direct_feedback }}
-          PREFLIGHT: ${{ inputs.controlled_network_preflight }}
-          MATRIX: ${{ inputs.controlled_network_matrix }}
+          MODE: ${{ inputs.mode }}
         run: python -I .github/probes/public-smoke/run.py validate
 
   public-smoke-build:
-    needs: public-smoke-plan
-    if: ${{ inputs.public_smoke }}
+    needs: [validate, public-smoke-plan]
+    if: ${{ inputs.mode == 'public_smoke' }}
     name: Public smoke build (normal products, native gate OFF; no public network contact)
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -322,11 +280,6 @@ jobs:
     outputs:
       t0: ${{ steps.epoch.outputs.t0 }}
     steps:
-      - name: Validate the reviewed source revision before checkout
-        shell: bash
-        env:
-          SOURCE_REVISION: ${{ inputs.source_revision }}
-        run: '[[ $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]'
       - name: Checkout the exact reviewed source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -374,22 +327,13 @@ jobs:
 
   public-smoke-server:
     needs: public-smoke-build
-    if: ${{ inputs.public_smoke }}
+    if: ${{ inputs.mode == 'public_smoke' }}
     name: Public smoke Server (runner A; single run)
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
       SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
-      - name: Validate the reviewed source revision before checkout
-        run: |
-          set -euo pipefail
-          python3 -I - <<'PYTHON'
-          import os
-          import re
-          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"]):
-              raise SystemExit("source_revision must be an exact reviewed 40-hex SHA")
-          PYTHON
       - name: Checkout the exact reviewed source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -410,10 +354,7 @@ jobs:
         env:
           SOURCE_REVISION: ${{ inputs.source_revision }}
           CONTRACT_SHA256: ${{ inputs.public_smoke_contract_sha256 }}
-          PUBLIC_SMOKE: ${{ inputs.public_smoke }}
-          DIRECT_FEEDBACK: ${{ inputs.direct_feedback }}
-          PREFLIGHT: ${{ inputs.controlled_network_preflight }}
-          MATRIX: ${{ inputs.controlled_network_matrix }}
+          MODE: ${{ inputs.mode }}
           T0: ${{ needs.public-smoke-build.outputs.t0 }}
         run: |
           set -euo pipefail
@@ -431,22 +372,13 @@ jobs:
 
   public-smoke-client:
     needs: public-smoke-build
-    if: ${{ inputs.public_smoke }}
+    if: ${{ inputs.mode == 'public_smoke' }}
     name: Public smoke Client (runner B; single run)
     runs-on: ubuntu-latest
     timeout-minutes: 18
     env:
       SOURCE_REVISION: ${{ inputs.source_revision }}
     steps:
-      - name: Validate the reviewed source revision before checkout
-        run: |
-          set -euo pipefail
-          python3 -I - <<'PYTHON'
-          import os
-          import re
-          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"]):
-              raise SystemExit("source_revision must be an exact reviewed 40-hex SHA")
-          PYTHON
       - name: Checkout the exact reviewed source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -467,10 +399,7 @@ jobs:
         env:
           SOURCE_REVISION: ${{ inputs.source_revision }}
           CONTRACT_SHA256: ${{ inputs.public_smoke_contract_sha256 }}
-          PUBLIC_SMOKE: ${{ inputs.public_smoke }}
-          DIRECT_FEEDBACK: ${{ inputs.direct_feedback }}
-          PREFLIGHT: ${{ inputs.controlled_network_preflight }}
-          MATRIX: ${{ inputs.controlled_network_matrix }}
+          MODE: ${{ inputs.mode }}
           T0: ${{ needs.public-smoke-build.outputs.t0 }}
         run: |
           set -euo pipefail
@@ -487,23 +416,14 @@ jobs:
           if-no-files-found: warn
 
   resource-budget:
-    if: ${{ inputs.resource_measurement && !inputs.direct_feedback && !inputs.controlled_network_preflight && !inputs.controlled_network_matrix && !inputs.public_smoke }}
+    needs: validate
+    if: ${{ inputs.mode == 'resource_measurement' }}
     name: P14 resource budgets (loopback only; release products)
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
       RUSTUP_TOOLCHAIN: "1.99.1"
     steps:
-      - name: Validate exclusive resource request and source
-        env:
-          SOURCE_REVISION: ${{ inputs.source_revision }}
-        run: |
-          python3 -I - <<'PYTHON'
-          import os
-          import re
-          if not re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"]):
-              raise SystemExit("source_revision must be an exact reviewed 40-hex SHA")
-          PYTHON
       - name: Checkout the exact reviewed source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

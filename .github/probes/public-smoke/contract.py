@@ -197,11 +197,8 @@ def validate_dispatch(env, contract_digest):
     for name in ("GITHUB_RUN_ID",):
         if not DECIMAL.fullmatch(get(name)):
             raise ContractError(name + " must be decimal")
-    for name in ("DIRECT_FEEDBACK", "PREFLIGHT", "MATRIX"):
-        if get(name) != "false":
-            raise ContractError("the public smoke excludes the other dispatch modes")
-    if get("PUBLIC_SMOKE") != "true":
-        raise ContractError("public_smoke input is not set")
+    if get("MODE") != "public_smoke":
+        raise ContractError("the public smoke mode is not selected")
     supplied = get("CONTRACT_SHA256")
     if not DIGEST.fullmatch(supplied):
         raise ContractError("contract_sha256 must be 64 lowercase hex characters")
