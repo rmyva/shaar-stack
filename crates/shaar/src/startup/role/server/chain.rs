@@ -9,8 +9,10 @@
 //! outcome is emitted as one address-free line. A chain that its keeper gave up, or that was
 //! built behind a home router or local address that has changed since, is withdrawn and
 //! stopped, and the next granted episode may build a new one. The task ends when the stop watch
-//! is set or its sender is dropped, releasing the chain outer-first, so the joined close stops
-//! the chain keeper BEFORE the single-gateway keeper and no outer grant outlives its inner one.
+//! is set or its sender is dropped, releasing the chain's outer hops outer-first (the chain
+//! never releases the first hop: the single-gateway keeper owns it and releases it at its own
+//! stop), so the joined close stops the chain keeper BEFORE the single-gateway keeper and no
+//! outer grant outlives its inner mapping.
 
 #[cfg(test)]
 #[path = "chain/tests.rs"]
@@ -69,7 +71,7 @@ fn production_trace(
 }
 
 /// The orchestrator handle of the live role: the joined close stops the task, which
-/// releases the chain outer-first, before the single-gateway keeper is stopped.
+/// releases the chain's outer hops outer-first, before the single-gateway keeper is stopped.
 pub(in crate::startup::role) struct ChainOrchestrator {
     stop: watch::Sender<bool>,
     task: Option<JoinHandle<()>>,
@@ -104,7 +106,7 @@ impl ChainOrchestrator {
         }
     }
 
-    /// Stops the task, which releases the chain outer-first, each hop once.
+    /// Stops the task, which releases the chain's outer hops outer-first, each once.
     pub(in crate::startup::role) async fn stop(mut self) {
         let _ = self.stop.send(true);
         if let Some(task) = self.task.take() {

@@ -460,15 +460,15 @@ async fn a_trace_without_a_kept_hop_starts_no_keeper() {
     harness.end().await;
 }
 
-// C3c-4 close order: the joined close stops the chain orchestrator BEFORE the
-// single-gateway keeper, so the chain's inner hop is released at R1 before the
-// keeper's own mapping is released at R0.
+// C3c4-4 close order: the joined close stops the chain orchestrator BEFORE the
+// single-gateway keeper, so the chain's outer hop is released at R2 before the
+// single-gateway keeper releases the first router's mapping at R1. The chain
+// never releases the first hop itself.
 #[tokio::test]
 async fn c3c4_the_close_stops_the_chain_before_the_single_gateway_keeper() {
     let log: Log = Arc::new(Mutex::new(Vec::new()));
     let r1 = recorder("r1", Arc::clone(&log)).await;
-    let r0 = recorder("r0", Arc::clone(&log)).await;
-    let r2 = mapping::tests::fake(|_, request| vec![pcp_answer(request, 0, 50_002)]).await;
+    let r2 = recorder("r2", Arc::clone(&log)).await;
     let mut parts = ServerParts::new(
         SharedResources::detached_start_for_tests(),
         SharedResources::detached_for_tests(),
@@ -477,21 +477,16 @@ async fn c3c4_the_close_stops_the_chain_before_the_single_gateway_keeper() {
         crate::path::PolicyConfig::default(),
         None,
     );
-    parts.mapping = Some(Keeper::start(
-        Gateway {
-            address: r0.address,
-            upnp: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9),
-            local: LOCAL,
-        },
-        PORT,
-        DEFAULT_TIMING,
-    ));
-    let (state, state_rx) = watch::channel(mapping::State::Pending);
-    let (_gateways, gateway_rx) = watch::channel(Some(Gateway {
+    let home = Gateway {
         address: r1.address,
         upnp: SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 9),
         local: LOCAL,
-    }));
+    };
+    let mapping_keeper = Keeper::start(home, PORT, DEFAULT_TIMING);
+    let mut mapping_state = mapping_keeper.watch();
+    parts.mapping = Some(mapping_keeper);
+    let (state, state_rx) = watch::channel(mapping::State::Pending);
+    let (_gateways, gateway_rx) = watch::channel(Some(home));
     let (stop, stop_rx) = watch::channel(false);
     let (handed_tx, mut handed) = watch::channel(None);
     let handoff = move |watched: Option<watch::Receiver<ChainState>>| {
@@ -517,6 +512,22 @@ async fn c3c4_the_close_stops_the_chain_before_the_single_gateway_keeper() {
         .await
         .expect("the chain watch was handed in time")
         .expect("the harness watch is alive");
+    let mut chain_watch = handed
+        .borrow()
+        .clone()
+        .expect("the handoff carried a receiver");
+    tokio::time::timeout(WAIT, async {
+        mapping_state
+            .wait_for(|state| matches!(state, mapping::State::Mapped(_)))
+            .await
+            .expect("the single-gateway keeper is alive");
+        chain_watch
+            .wait_for(|state| matches!(state, ChainState::Mapped { .. }))
+            .await
+            .expect("the chain keeper is alive");
+    })
+    .await
+    .expect("both mappings are live before the close");
     let result = tokio::time::timeout(WAIT, close_parts(parts))
         .await
         .expect("the joined close finishes in time");
@@ -525,17 +536,25 @@ async fn c3c4_the_close_stops_the_chain_before_the_single_gateway_keeper() {
         "the joined close reports no failure: {result:?}"
     );
     let entries = log.lock().expect("the release log locks").clone();
+    let r2_release = entries
+        .iter()
+        .position(|(tag, release)| *tag == "r2" && *release)
+        .expect("the chain's outer hop is released at r2");
     let r1_release = entries
         .iter()
         .position(|(tag, release)| *tag == "r1" && *release)
-        .expect("the chain's inner hop is released at r1");
-    let r0_release = entries
-        .iter()
-        .position(|(tag, release)| *tag == "r0" && *release)
-        .expect("the keeper's mapping is released at r0");
+        .expect("the single-gateway keeper releases its mapping at r1");
     assert!(
-        r1_release < r0_release,
-        "the chain is released before the single-gateway mapping: {entries:?}"
+        r2_release < r1_release,
+        "the chain's outer hop is released before the single-gateway mapping: {entries:?}"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|(tag, release)| *tag == "r1" && *release)
+            .count(),
+        1,
+        "the chain never releases the first hop: only the single-gateway keeper does"
     );
 }
 

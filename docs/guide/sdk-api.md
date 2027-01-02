@@ -607,6 +607,12 @@ The Server then also tries to map through it, as the command line does: a few TT
 toward a root name server find the next gateway (`shaar: chain ...` lines). A process makes at
 most four such walks, one at a time, across all its Servers and restarts; a Server that is refused
 one (`shaar: chain trace outcome=refused reason=in-flight|cap-reached`) maps only its home router.
+The chain renews each hop like the single mapping: a silent or failed outer renewal is
+repeated after the retry pause while every lease is live, and the chain ends on a refusal,
+an expired lease or a changed endpoint of an inner hop; another public address of the outer
+router is published instead. The chain releases only the hops after the first;
+the first router's mapping belongs to the single-router keeper and is released at joined
+shutdown.
 
 What it does with `publish_address`:
 
