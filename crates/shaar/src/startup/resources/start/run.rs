@@ -94,19 +94,16 @@ pub(super) async fn run_startup(
             Err(_) => return finish_fatal(shared, StartupError::NativeBind, owner_requests).await,
         },
     };
-    // Named listener keys stay as given; otherwise the listeners follow the live table. A
-    // listener that would admit nobody at the start is a mistake of the configuration.
-    let (listen_keys, nobody) = match ygg_listen_keys {
+    // Named listener keys must be nonempty when listening; otherwise the listeners follow the
+    // live table, which may start empty and admit nobody until a key is added.
+    let (listen_keys, empty_fixed) = match ygg_listen_keys {
         Some(keys) => {
-            let nobody = keys.is_empty();
-            (ListenKeys::Fixed(keys), nobody)
+            let empty_fixed = keys.is_empty();
+            (ListenKeys::Fixed(keys), empty_fixed)
         }
-        None => {
-            let nobody = allowlist.keys().len() == 0;
-            (ListenKeys::Live(allowlist.clone()), nobody)
-        }
+        None => (ListenKeys::Live(allowlist.clone()), false),
     };
-    if !ygg_listen.is_empty() && nobody {
+    if !ygg_listen.is_empty() && empty_fixed {
         return finish_fatal(
             shared,
             StartupError::from_ygg(YggError::InvalidConfig {
