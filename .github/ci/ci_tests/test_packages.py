@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 SPEC = importlib.util.spec_from_file_location("nested_package_runner", Path(__file__).resolve().parents[1] / "run.py")
 RUN = importlib.util.module_from_spec(SPEC)
@@ -258,6 +259,20 @@ class WindowsOnlySkipTests(unittest.TestCase):
             with self.subTest(name=name), patch.object(POLICY.os.path, "isfile", return_value=True), \
                     self.assertRaisesRegex(ValueError, "No test impact rule"):
                 POLICY.select([".github/workflows/" + name])
+
+
+class HarnessManifestTests(unittest.TestCase):
+    """The Android harness runs product commands on request, so only `adb shell` may ask."""
+
+    def test_the_exported_activity_asks_for_a_permission_that_only_the_shell_holds(self):
+        android = "{http://schemas.android.com/apk/res/android}"
+        root = Path(__file__).resolve().parents[3]
+        manifest = ElementTree.parse(root / "crates/shaar-platform/android/AndroidManifest.xml")
+        application = manifest.getroot().find("application")
+        exported = [part for part in application if part.get(android + "exported") == "true"]
+        self.assertEqual([part.get(android + "name") for part in exported], [".Runner"])
+        self.assertEqual(exported[0].get(android + "permission"), "android.permission.DUMP")
+        self.assertEqual(application.findall(".//intent-filter"), [])
 
 
 if __name__ == "__main__":
