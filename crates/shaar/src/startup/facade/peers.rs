@@ -188,7 +188,9 @@ pub enum AllowAction {
 
 /// Runs one `allow` subcommand on the allowlist file at `path` and returns the lines to
 /// print; the file is rewritten once, keeping its comments and the previous content as
-/// `<path>.bak`. A running Server reads the file only at startup.
+/// `<target>.bak`. A symbolic link is followed to its target, where `<target>.bak` lies; on
+/// Unix the file and the backup keep the owner, group and permission bits. A running Server
+/// reads the file only at startup.
 /// cancel-safe: NO — a write that already started completes after cancellation.
 pub async fn allowlist_command(path: &Path, action: AllowAction) -> Result<Vec<String>, String> {
     let mut text = tokio::fs::read_to_string(path)
@@ -226,12 +228,12 @@ pub async fn allowlist_command(path: &Path, action: AllowAction) -> Result<Vec<S
         }
     }
     if changed {
-        crate::identity::write_replacing(path, text, true)
+        let written = crate::identity::write_replacing(path, text, true)
             .await
             .map_err(|error| format!("could not write the allowlist: {:?}", error.kind()))?;
         lines.push(format!(
             "note: restart the server to apply; previous content kept as {}.bak",
-            path.display()
+            written.display()
         ));
     }
     Ok(lines)

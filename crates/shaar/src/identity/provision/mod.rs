@@ -29,9 +29,10 @@ mod password;
 #[cfg(test)]
 mod tests;
 
+pub use super::store::write_replacing;
 pub use admin::{
     ConfigAction, ConfigEditError, check_config_text, config_command, editable_keys,
-    set_config_network, set_config_value, unset_config_key, write_replacing,
+    set_config_network, set_config_value, unset_config_key,
 };
 pub use key::{
     ImportForm, change_key_password, decrypt_key, encrypt_key, export_address_key, export_key,

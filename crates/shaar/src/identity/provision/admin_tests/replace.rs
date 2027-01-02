@@ -36,7 +36,7 @@ async fn a_replacement_leaves_the_temporary_file_of_another_writer_alone() {
     let path = dir.join("server.ktav");
     std::fs::write(dir.join("server.ktav.tmp"), "theirs").unwrap();
     for text in ["one\n", "two\n"] {
-        write_replacing(&path, text.to_owned(), false)
+        let _ = write_replacing(&path, text.to_owned(), false)
             .await
             .unwrap();
     }
@@ -59,7 +59,7 @@ async fn replacements_at_once_all_succeed_and_leave_one_whole_file() {
     let mut writers = tokio::task::JoinSet::new();
     for text in texts.clone() {
         let path = path.clone();
-        writers.spawn(async move { write_replacing(&path, text, false).await });
+        writers.spawn(async move { write_replacing(&path, text, false).await.map(|_| ()) });
     }
     while let Some(written) = writers.join_next().await {
         written.unwrap().unwrap();
@@ -104,7 +104,7 @@ mod modes {
         set_mode(&path, original);
         std::fs::write(&backup, "stale\n").unwrap();
         set_mode(&backup, 0o666);
-        write_replacing(&path, "two\n".to_owned(), true)
+        let _ = write_replacing(&path, "two\n".to_owned(), true)
             .await
             .unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
@@ -128,5 +128,200 @@ mod modes {
     #[tokio::test]
     async fn a_read_only_file_stays_read_only() {
         keeps("mode-0400", 0o400).await;
+    }
+
+    fn deny(_: &std::fs::File, _: &std::fs::Metadata) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    #[tokio::test]
+    async fn refused_owner_or_group_leaves_the_file_and_backup_untouched() {
+        use crate::identity::store::write_replacing_with;
+
+        let dir = fixture("mode-denied");
+        let path = dir.join("server.ktav");
+        let backup = dir.join("server.ktav.bak");
+        std::fs::write(&path, "one\n").unwrap();
+        set_mode(&path, 0o640);
+        let error = write_replacing_with(&path, "two\n".to_owned(), false, deny)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+        assert_eq!(mode(&path), 0o640);
+        assert_eq!(names(&dir), ["server.ktav"]);
+        std::fs::write(&backup, "older\n").unwrap();
+        let error = write_replacing_with(&path, "two\n".to_owned(), true, deny)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
+        assert_eq!(mode(&path), 0o640);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "older\n");
+        assert_eq!(names(&dir), ["server.ktav", "server.ktav.bak"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_replaced_file_and_its_backup_keep_a_supplementary_group() {
+        use std::os::unix::fs::{MetadataExt, chown};
+
+        let dir = fixture("mode-supplementary");
+        let path = dir.join("server.ktav");
+        let backup = dir.join("server.ktav.bak");
+        std::fs::write(&path, "one\n").unwrap();
+        set_mode(&path, 0o640);
+        let current_gid = std::fs::metadata(&path).unwrap().gid();
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status
+            .lines()
+            .find(|line| line.starts_with("Groups:"))
+            .unwrap();
+        let groups: Vec<u32> = line["Groups:".len()..]
+            .split_whitespace()
+            .map(|gid| gid.parse().unwrap())
+            .collect();
+        let other_gid = groups
+            .iter()
+            .copied()
+            .find(|&gid| gid != current_gid)
+            .unwrap_or_else(|| {
+                panic!("no supplementary group available on this runner (groups: {groups:?})")
+            });
+        chown(&path, None, Some(other_gid)).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().gid(), other_gid);
+        let _ = write_replacing(&path, "two\n".to_owned(), true)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "one\n");
+        for file in [&path, &backup] {
+            let metadata = std::fs::metadata(file).unwrap();
+            assert_eq!(metadata.gid(), other_gid);
+            assert_eq!(mode(file), 0o640);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(unix)]
+mod links {
+    use super::*;
+
+    const CONFIG: &str =
+        "target: 127.0.0.1:8080\nkey_file:: server.key\nallowlist_path:: allowed.txt\n";
+
+    #[tokio::test]
+    async fn an_edit_through_a_link_with_the_backup_name_is_refused() {
+        let dir = fixture("backup-name-link");
+        let target = dir.join("server.ktav");
+        std::fs::write(&target, CONFIG).unwrap();
+        let link = dir.join("server.ktav.bak");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let error = write_replacing(&link, "two\n".to_owned(), true)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), CONFIG);
+        assert_eq!(names(&dir), ["server.ktav", "server.ktav.bak"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn config_command_changes_the_target_of_a_symlink_and_names_its_backup() {
+        let here = fixture("config-link-here");
+        let there = fixture("config-link-there");
+        let target = there.join("real.ktav");
+        std::fs::write(&target, CONFIG).unwrap();
+        let link = here.join("server.ktav");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let done = config_command(
+            Role::Server,
+            &link,
+            ConfigAction::Set {
+                key: "target".to_owned(),
+                value: "127.0.0.1:9000".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let written = std::fs::read_to_string(&target).unwrap();
+        assert!(written.contains("127.0.0.1:9000"), "{written}");
+        assert_eq!(
+            std::fs::read_to_string(there.join("real.ktav.bak")).unwrap(),
+            CONFIG
+        );
+        assert!(!here.join("server.ktav.bak").exists());
+        assert_eq!(names(&here), ["server.ktav"]);
+        assert_eq!(names(&there), ["real.ktav", "real.ktav.bak"]);
+        assert_eq!(
+            done[1],
+            format!(
+                "previous content kept as {}.bak",
+                std::fs::canonicalize(&target).unwrap().display()
+            )
+        );
+        let _ = std::fs::remove_dir_all(&here);
+        let _ = std::fs::remove_dir_all(&there);
+    }
+
+    #[tokio::test]
+    async fn allowlist_command_changes_the_target_of_a_symlink_and_names_its_backup() {
+        let here = fixture("allow-link-here");
+        let there = fixture("allow-link-there");
+        let mut seed = [0u8; 32];
+        seed[..4].copy_from_slice(b"alw1");
+        let key = crate::identity::PeerKey::of(&crate::identity::Identity::from_seed(seed));
+        let key_text = key.to_string();
+        let original = format!("# clients\n{key_text}\n");
+        let target = there.join("shared.txt");
+        std::fs::write(&target, &original).unwrap();
+        let link = here.join("allowed.txt");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let removed = crate::startup::facade::allowlist_command(
+            &link,
+            crate::startup::facade::AllowAction::Remove(vec![key]),
+        )
+        .await
+        .unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let written = std::fs::read_to_string(&target).unwrap();
+        assert_eq!(written, "# clients\n");
+        assert!(!written.contains(&key_text));
+        assert_eq!(
+            std::fs::read_to_string(there.join("shared.txt.bak")).unwrap(),
+            original
+        );
+        assert!(!here.join("allowed.txt.bak").exists());
+        assert_eq!(names(&here), ["allowed.txt"]);
+        assert_eq!(names(&there), ["shared.txt", "shared.txt.bak"]);
+        assert_eq!(removed.len(), 2);
+        assert_eq!(
+            removed[1],
+            format!(
+                "note: restart the server to apply; previous content kept as {}.bak",
+                std::fs::canonicalize(&target).unwrap().display()
+            )
+        );
+        let _ = std::fs::remove_dir_all(&here);
+        let _ = std::fs::remove_dir_all(&there);
     }
 }

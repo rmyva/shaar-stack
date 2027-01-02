@@ -5,15 +5,14 @@
 //! The edited text must pass the schema of its role before it is returned.
 
 use std::fmt;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::Path;
 
 use super::Role;
 use super::network::{NetworkChoice, public_network_mirrors_text, public_network_text};
 use crate::config::{
     ClientConfig, ClientOverrides, ConfigError, ServerConfig, ServerOverrides, ValidationKind,
 };
+use crate::identity::store::write_replacing;
 
 /// Keys `set`/`unset` may touch, per role. Compound settings go through
 /// [`set_config_network`].
@@ -422,77 +421,6 @@ fn edit(
     Ok(out)
 }
 
-/// Writes `text` to `path` through a temporary file of its own in the same directory and a
-/// rename, so a reader never sees a half-written file; the previous content is kept as
-/// `<path>.bak` when `backup` is set. Two read-edit-write commands on one file are not
-/// serialized: the later rename wins. On Unix an existing file keeps its permission bits, and
-/// neither the temporary file nor the backup is more open than it. Windows access lists are
-/// not copied.
-pub async fn write_replacing(path: &Path, text: String, backup: bool) -> io::Result<()> {
-    let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        let sibling = |suffix: &str| -> PathBuf {
-            let mut name = path.file_name().unwrap_or_default().to_os_string();
-            name.push(suffix);
-            path.with_file_name(name)
-        };
-        if backup && path.exists() {
-            let previous = sibling(".bak");
-            // A copy into an existing backup would fill it while it still has its old mode.
-            #[cfg(unix)]
-            let _ = std::fs::remove_file(&previous);
-            std::fs::copy(&path, previous)?;
-        }
-        // One name per writer, so that writers never touch each other's temporary file.
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let temporary = sibling(&format!(
-            ".{}.{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        install(&temporary, &path, text.as_bytes())?;
-        crate::identity::store::sync_parent(&path);
-        Ok::<(), io::Error>(())
-    })
-    .await
-    .map_err(io::Error::other)?
-}
-
-/// Creates `temporary`, fills and flushes it, and renames it over `path`; on a failure the
-/// temporary file is removed and `path` is left as it was.
-fn install(temporary: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    let kept = {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        match std::fs::metadata(path) {
-            Ok(metadata) => {
-                let mode = metadata.permissions().mode() & 0o777;
-                options.mode(mode & 0o600);
-                Some(std::fs::Permissions::from_mode(mode))
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error),
-        }
-    };
-    let mut file = options.open(temporary)?;
-    let written = file.write_all(bytes).and_then(|()| {
-        #[cfg(unix)]
-        if let Some(permissions) = kept {
-            file.set_permissions(permissions)?;
-        }
-        file.sync_all()
-    });
-    drop(file);
-    let installed = written.and_then(|()| std::fs::rename(temporary, path));
-    if installed.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    installed
-}
-
 /// One `config` subcommand of the binaries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigAction {
@@ -509,7 +437,8 @@ pub enum ConfigAction {
 }
 
 /// Runs one `config` subcommand on the configuration file at `path` and returns the lines
-/// to print; the error text is ready to print and names fields, never values.
+/// to print; the error text is ready to print and names fields, never values. A symbolic link
+/// is followed to its target, which is written, and the printed backup path names the target.
 /// cancel-safe: NO — a write that already started completes after cancellation.
 pub async fn config_command(
     role: Role,
@@ -517,7 +446,6 @@ pub async fn config_command(
     action: ConfigAction,
 ) -> Result<Vec<String>, String> {
     let text = read_text(path).await?;
-    let shown = path.display();
     let (key, edited) = match action {
         ConfigAction::Show => return Ok(text.lines().map(str::to_owned).collect()),
         ConfigAction::Check => return check_command(role, path, &text).await,
@@ -532,11 +460,12 @@ pub async fn config_command(
     };
     let edited = edited.map_err(|error| format!("{key}: {error}"))?;
     if edited == text {
-        return Ok(vec![format!("unchanged: {shown}")]);
+        return Ok(vec![format!("unchanged: {}", path.display())]);
     }
-    write_replacing(path, edited, true)
+    let written = write_replacing(path, edited, true)
         .await
         .map_err(|error| format!("could not write the configuration: {:?}", error.kind()))?;
+    let shown = written.display();
     Ok(vec![
         format!("updated: {shown}"),
         format!("previous content kept as {shown}.bak"),
@@ -672,7 +601,7 @@ mod write_failure_tests {
         );
         std::fs::write(&path, &original).unwrap();
         std::fs::create_dir(&backup).unwrap();
-        let kind = super::write_replacing(&path, original.to_owned(), true)
+        let kind = crate::identity::store::write_replacing(&path, original.to_owned(), true)
             .await
             .unwrap_err()
             .kind();

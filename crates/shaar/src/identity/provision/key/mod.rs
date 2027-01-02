@@ -16,6 +16,8 @@ use crate::identity::store::{self, Stored, seal};
 use crate::identity::{DEFAULT_KEY_COST, Identity, IdentityError, KeyCost};
 
 mod address;
+#[cfg(all(test, unix))]
+mod owner_tests;
 #[cfg(test)]
 mod tests;
 
