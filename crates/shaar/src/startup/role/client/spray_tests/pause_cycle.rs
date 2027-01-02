@@ -190,7 +190,7 @@ async fn an_exhausted_renewed_round_closes_eligible_parked_tcp_before_the_next_p
         }
     }
     assert!(
-        parts.waiting.is_some(),
+        parts.waiting.round.is_some(),
         "eligible TCP waits for the renewed round"
     );
     assert_eq!(rounds.resume_at(), None);
@@ -198,7 +198,7 @@ async fn an_exhausted_renewed_round_closes_eligible_parked_tcp_before_the_next_p
 
     counters.release.notify_one();
     assert!(
-        parts.waiting.is_some(),
+        parts.waiting.round.is_some(),
         "the released round still parks the client before the claims"
     );
     let exhausted_at = Instant::now();
@@ -225,7 +225,7 @@ async fn an_exhausted_renewed_round_closes_eligible_parked_tcp_before_the_next_p
         "the failed renewed round entered the next pause from the release"
     );
     assert!(
-        parts.waiting.is_none(),
+        parts.waiting.round.is_none(),
         "the failed renewed round drops parked TCP"
     );
     let eof = tokio::time::timeout(Duration::from_secs(1), client.read(&mut byte))
@@ -249,7 +249,7 @@ async fn tracked_open_during_a_pause_is_refused_without_renewing_the_round() {
         owner: Some(Box::new(owner)),
         payload: None,
         listener: None,
-        waiting: None,
+        waiting: Default::default(),
         lease: None,
         workers: JoinSet::new(),
         openings: Some(openings),
@@ -294,7 +294,7 @@ async fn tracked_open_during_a_pause_is_refused_without_renewing_the_round() {
     assert_eq!(rounds.resume_at(), deadline);
     assert_eq!(counters.new_rounds.load(Ordering::SeqCst), 0);
     assert_eq!(counters.dials.load(Ordering::SeqCst), 0);
-    assert!(parts.waiting.is_none());
+    assert!(parts.waiting.round.is_none());
     assert!(parts.workers.is_empty());
 }
 
@@ -354,7 +354,10 @@ async fn shutdown_closes_parked_tcp_before_teardown_finishes() {
     )))
     .await
     .unwrap();
-    assert!(parts.waiting.is_some(), "TCP remains parked at shutdown");
+    assert!(
+        parts.waiting.round.is_some(),
+        "TCP remains parked at shutdown"
+    );
     assert_eq!(counters.forwards.load(Ordering::SeqCst), 0);
     let mut close = std::pin::pin!(close_parts(ClientParts {
         start: SharedResources::detached_start_for_tests(),

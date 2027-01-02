@@ -455,10 +455,10 @@ async fn an_early_open_that_learned_no_endpoint_is_not_repeated_after_the_round(
 }
 
 mod pause_tests {
+    use crate::network::Unforwarded;
     use crate::path::{DialError, Dialer, PolicyConfig};
     use crate::startup::role::client::run_loop::run_parts;
     use crate::startup::role::client::*;
-
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
@@ -488,18 +488,18 @@ mod pause_tests {
         fn forward(
             &self,
             input: LocalForward,
-        ) -> Pin<Box<dyn Future<Output = Result<ForwardStats, ForwardError>> + Send + '_>> {
+        ) -> Pin<Box<dyn Future<Output = Result<ForwardStats, Unforwarded>> + Send + '_>> {
             let counters = Arc::clone(&self.counters);
             Box::pin(async move {
                 match input {
                     LocalForward::Tcp(mut stream) => {
                         counters.forwards.fetch_add(1, Ordering::SeqCst);
                         stream.write_all(b"x").await.unwrap();
-                        Err(ForwardError::PathUnavailable)
+                        Err(ForwardError::PathUnavailable.into())
                     }
                     LocalForward::Tracked { reply, .. } => {
                         let _ = reply.send(Err(ForwardError::PathUnavailable));
-                        Err(ForwardError::PathUnavailable)
+                        Err(ForwardError::PathUnavailable.into())
                     }
                 }
             })
@@ -573,7 +573,7 @@ mod pause_tests {
             owner: Some(Box::new(owner)),
             payload: None,
             listener: Some(listener),
-            waiting: None,
+            waiting: Default::default(),
             lease: None,
             workers: JoinSet::new(),
             openings: None,
@@ -665,7 +665,7 @@ mod pause_tests {
             early,
             "pause remains iff early"
         );
-        assert!(parts.waiting.is_none(), "no stream parked");
+        assert!(parts.waiting.round.is_none(), "no stream parked");
         assert_eq!(
             parts.lease.as_ref().map(|(kind, _)| *kind),
             (!early).then_some(PathKind::Native)

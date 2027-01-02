@@ -121,9 +121,9 @@ struct LiveParts {
     /// Owned payload pair; one Arc clone lives in `YggDialer`.
     payload: Option<(Arc<YggEndpoint>, YggPump)>,
     listener: Option<TcpListener>,
-    waiting: Option<TcpStream>,
+    waiting: run_loop::Waiting,
     lease: Option<(PathKind, Arc<dyn RouteLink>)>,
-    workers: JoinSet<(PathKind, Result<ForwardStats, ForwardError>)>,
+    workers: run_loop::Workers,
     /// Tracked SDK open ingress (`connect_with_path`); `None` when absent or closed.
     openings: Option<tokio::sync::mpsc::Receiver<OpenReply>>,
     actions: Option<run_loop::actions::Inbox>,
@@ -541,7 +541,7 @@ impl ClientRole {
                 owner,
                 payload,
                 listener: None,
-                waiting: None,
+                waiting: Default::default(),
                 lease: None,
                 workers: JoinSet::new(),
                 openings: None,

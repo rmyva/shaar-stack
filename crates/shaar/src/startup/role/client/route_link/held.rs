@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tokio::sync::watch;
 
 use crate::network::{
-    ForwardError, ForwardStats, LocalForward, NetworkError, ServiceStream, Session,
+    ForwardError, ForwardStats, LocalForward, NetworkError, ServiceStream, Session, Unforwarded,
 };
 use crate::path::{Dialer, Route, StandbyOwner};
 
@@ -250,11 +250,12 @@ where
 /// snapshot replaces ongoing policy work" property. `Send + Sync` bounds are
 /// required because forward workers are spawned into a capped `JoinSet`.
 pub(crate) trait RouteLink: Send + Sync + 'static {
+    /// Forwards one input; an open lost with the link gives the input back.
     fn forward(
         &self,
         input: LocalForward,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<ForwardStats, ForwardError>> + Send + '_>,
+        Box<dyn std::future::Future<Output = Result<ForwardStats, Unforwarded>> + Send + '_>,
     >;
 
     /// Whether the peer ended the held session with its access denial: a
@@ -270,7 +271,7 @@ impl RouteLink for Session {
         &self,
         input: LocalForward,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<ForwardStats, ForwardError>> + Send + '_>,
+        Box<dyn std::future::Future<Output = Result<ForwardStats, Unforwarded>> + Send + '_>,
     > {
         Box::pin(self.forward_input(input))
     }
@@ -287,13 +288,15 @@ impl RouteLink for () {
         &self,
         input: LocalForward,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<ForwardStats, ForwardError>> + Send + '_>,
+        Box<dyn std::future::Future<Output = Result<ForwardStats, Unforwarded>> + Send + '_>,
     > {
         // A tracked request must always receive its classified failure.
         if let LocalForward::Tracked { reply, .. } = input {
             let _ = reply.send(Err(ForwardError::PathUnavailable));
         }
-        Box::pin(std::future::ready(Err(ForwardError::PathUnavailable)))
+        Box::pin(std::future::ready(
+            Err(ForwardError::PathUnavailable.into()),
+        ))
     }
 }
 

@@ -187,3 +187,100 @@ async fn a_stopped_client_tells_the_peer_of_its_punched_session() {
     .await
     .unwrap();
 }
+
+/// Turns red if a local connection accepted before a loss is noticed is closed with the lost
+/// session instead of being opened, unread, over the next route.
+#[tokio::test]
+async fn an_open_lost_with_its_session_is_made_on_the_next_route() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    let mut flake = Flake959Guard::new("bind", || "open lost with its session".into());
+    timeout(Duration::from_secs(30), async {
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let client = Endpoint::bind(
+            &Identity::from_seed(*b"lost-open-client-identity-seed-1"),
+            address,
+            Allowlist::default(),
+            Limits::default(),
+        )
+        .await
+        .unwrap();
+        let mut server = Endpoint::bind(
+            &Identity::from_seed(*b"lost-open-server-identity-seed-2"),
+            address,
+            Allowlist::new(&[client.id()]).unwrap(),
+            Limits::default(),
+        )
+        .await
+        .unwrap();
+        flake.mark("sessions");
+        let (backup, mut standby) = pair(&client, &mut server).await;
+        let (primary, silent) = pair(&client, &mut server).await;
+        let dead = primary.close_handle();
+        // Only the standby session is served: the native one answers no open.
+        let echo = TcpListener::bind(address).await.unwrap();
+        let target = echo.local_addr().unwrap();
+        let echoing = tokio::spawn(async move {
+            let (mut stream, _) = echo.accept().await.unwrap();
+            let (mut read, mut write) = stream.split();
+            let _ = tokio::io::copy(&mut read, &mut write).await;
+        });
+        let serving = tokio::spawn(async move {
+            let _ = standby.serve(target, std::future::pending()).await;
+        });
+
+        let (native, install, withdraw) = side();
+        let (fallback, initial, _retain) = side();
+        install.try_send(primary).unwrap();
+        initial.try_send(backup).unwrap();
+        let owner =
+            StandbyOwner::new(native, fallback, Mode::Standby, PolicyConfig::default()).unwrap();
+        let (mut live, _pending_open, _opens) = shutdown_denial_tests::parts(None);
+        live.openings = None;
+        live.owner = Some(Box::new(owner));
+        let (path, mut observed) = watch::channel(None);
+        live.path_observer = Some(Box::new(move |kind| {
+            path.send_replace(kind);
+        }));
+        let (listening, mut bound) = watch::channel(None);
+        let (stop, ended) = oneshot::channel();
+        let mut shutdown = std::pin::pin!(async { ended.await.unwrap() });
+        let drive = run_parts(
+            &mut live,
+            Some(address),
+            &listening,
+            None,
+            None,
+            None,
+            &mut shutdown,
+        );
+        let control = async {
+            flake.mark("native");
+            let up = observed.wait_for(|kind| *kind == Some(PathKind::Native));
+            drop(up.await.unwrap());
+            let listen = bound.wait_for(Option::is_some).await.unwrap().unwrap();
+            let mut local = TcpStream::connect(listen).await.unwrap();
+            local.write_all(b"x").await.unwrap();
+            flake.mark("lost_open");
+            // The open is in flight on the native session when that session ends here.
+            let _unanswered = silent.close_handle().accept_bi().await.unwrap();
+            dead.close(0_u32.into(), b"");
+            withdraw.send(()).unwrap();
+            flake.mark("standby");
+            let mut back = [0];
+            local.read_exact(&mut back).await.unwrap();
+            assert_eq!(&back, b"x");
+            stop.send(()).unwrap();
+        };
+        let (result, ()) = tokio::join!(drive, control);
+        result.unwrap();
+        live.workers.shutdown().await;
+        live.owner.as_mut().unwrap().close().await.unwrap();
+        echoing.abort();
+        serving.abort();
+        tokio::join!(client.close(), server.close());
+    })
+    .await
+    .unwrap();
+}

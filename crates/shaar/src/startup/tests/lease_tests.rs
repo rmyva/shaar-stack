@@ -1,7 +1,7 @@
 //! Lease and discovery-idle observations from the erased Client owner.
 
 use super::*;
-use crate::network::{ForwardError, ForwardStats, LocalForward};
+use crate::network::{ForwardError, ForwardStats, LocalForward, Unforwarded};
 use crate::path::{Mode, PathKind, PolicyConfig, StandbyOwner};
 use futures::FutureExt;
 use futures::task::ArcWake;
@@ -18,8 +18,10 @@ impl RouteLink for ChargedLink {
     fn forward(
         &self,
         _: LocalForward,
-    ) -> Pin<Box<dyn Future<Output = Result<ForwardStats, ForwardError>> + Send + '_>> {
-        Box::pin(std::future::ready(Err(ForwardError::PathUnavailable)))
+    ) -> Pin<Box<dyn Future<Output = Result<ForwardStats, Unforwarded>> + Send + '_>> {
+        Box::pin(std::future::ready(
+            Err(ForwardError::PathUnavailable.into()),
+        ))
     }
 }
 

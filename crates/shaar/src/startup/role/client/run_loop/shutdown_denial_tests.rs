@@ -2,6 +2,7 @@
 //! it stays a clean end.
 
 use super::*;
+use crate::network::Unforwarded;
 
 /// A lease double: the branch reads only its denial report.
 struct Scripted(bool);
@@ -11,12 +12,14 @@ impl RouteLink for Scripted {
         &self,
         input: LocalForward,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<ForwardStats, ForwardError>> + Send + '_>,
+        Box<dyn std::future::Future<Output = Result<ForwardStats, Unforwarded>> + Send + '_>,
     > {
         if let LocalForward::Tracked { reply, .. } = input {
             let _ = reply.send(Err(ForwardError::PathUnavailable));
         }
-        Box::pin(std::future::ready(Err(ForwardError::PathUnavailable)))
+        Box::pin(std::future::ready(
+            Err(ForwardError::PathUnavailable.into()),
+        ))
     }
 
     fn reports_denial(&self) -> bool {
@@ -35,7 +38,7 @@ pub(super) fn parts(
         owner: None,
         payload: None,
         listener: None,
-        waiting: None,
+        waiting: Default::default(),
         lease,
         workers: tokio::task::JoinSet::new(),
         openings: Some(receiver),
