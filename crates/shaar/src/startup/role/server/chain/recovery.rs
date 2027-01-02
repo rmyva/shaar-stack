@@ -5,7 +5,6 @@ use std::{
     future::ready,
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{Arc, Mutex, atomic::Ordering},
-    time::Duration,
 };
 
 use tokio::sync::watch;

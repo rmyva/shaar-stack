@@ -15,7 +15,7 @@ use crate::startup::role::client::candidates::{
     LOCAL_CANDIDATE_SLICE, candidate_is_local, dial_candidate_list,
 };
 use crate::startup::role::client::route_link::{
-    PhaseRefusals, negotiated, negotiation_target, punch_round, reserve_once, woken,
+    PhaseRefusals, negotiated, negotiation_target, punch_round, woken,
 };
 
 use super::resolve::{await_record, record_found};
@@ -393,7 +393,7 @@ impl<P: NativePort> NativeDialer<P> {
         let Some(relay) = negotiation_target(&self.relay) else {
             return Err(DialError);
         };
-        reserve_once(&self.relay, &mut self.lease, relay).await?;
+        // A Client connects through the relay without taking a reservation slot.
         // A relay is set only beside an endpoint with a signaling carrier.
         let Some(endpoint) = self.endpoint.carrier() else {
             return Err(DialError);
@@ -565,10 +565,7 @@ impl<P: NativePort> Dialer for NativeDialer<P> {
         self.pending_resolve = None;
     }
 
-    /// Releases the owned relay lease over the retained ops handle. Tolerates
-    /// repeated calls. Release failure is swallowed honestly: the endpoint
-    /// close performed by the role reconciles carrier-side lease state, so no
-    /// error is invented here.
+    /// Tolerates repeated calls.
     /// cancel-safe: yes — an interrupted close is resumable by another call.
     async fn close(&mut self) -> Result<(), DialError> {
         // Aborting and joining drops the waiter, which makes the owner cancel the lookup
@@ -584,11 +581,6 @@ impl<P: NativePort> Dialer for NativeDialer<P> {
         if let Some(spray) = &mut self.spray {
             spray.discard_early();
             spray.end_trial().await;
-        }
-        if self.lease.take().is_some()
-            && let Some((relay_addr, ops)) = self.relay.as_ref()
-        {
-            let _ = ops.release(*relay_addr).await;
         }
         Ok(())
     }

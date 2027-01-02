@@ -111,8 +111,10 @@ def prepare(archive, destination):
     import sys
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from relay.patch import patch as operation_patch
+    from relay.patch import behaviour as relay_behaviour, patch as operation_patch
     library, client, handler, transport, reservation = operation_patch(library, client, handler, transport)
+    behaviour_path = root / "src/behaviour.rs"
+    behaviour = relay_behaviour(behaviour_path.read_text(encoding="utf-8"))
     operation_sources = {
         "operation_gate.rs": "gate.rs",
         "operation_tests.rs": "tests.rs",
@@ -128,6 +130,7 @@ def prepare(archive, destination):
     if module.exists():
         raise ValueError("unexpected existing bounded lease module")
     # Check every anchor and input before changing extracted source files.
+    behaviour_path.write_text(behaviour, encoding="utf-8", newline="\n")
     library_path.write_text(library, encoding="utf-8", newline="\n")
     protocol_path.write_text(protocol, encoding="utf-8", newline="\n")
     handler_path.write_text(handler, encoding="utf-8", newline="\n")
@@ -158,7 +161,8 @@ def prepare(archive, destination):
         "authenticated_relay_connection_context": True,
         "cancelled_transport_requests_rejected_before_admission": True,
         "prepared_source_sha256": {name: hashlib.sha256(text.encode("utf-8")).hexdigest()
-                                   for name, text in (("lib.rs", library), ("protocol/outbound_hop.rs", protocol),
+                                   for name, text in (("behaviour.rs", behaviour),
+                                                      ("lib.rs", library), ("protocol/outbound_hop.rs", protocol),
                                                       ("priv_client/handler.rs", handler),
                                                       ("priv_client.rs", client),
                                                       ("priv_client/transport.rs", transport))},

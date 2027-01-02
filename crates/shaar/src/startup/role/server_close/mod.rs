@@ -46,6 +46,51 @@ pub(super) fn follow_payload_table(parts: &ServerParts) -> Option<tokio::task::J
     Some(tokio::spawn(SinkContext::capture().wrap_worker(follow)))
 }
 
+/// Bounded pause after a failed relay re-reservation: starts at 2s and doubles per
+/// consecutive failure up to a 64s cap.
+fn relay_renew_pause(failures: usize) -> std::time::Duration {
+    std::time::Duration::from_secs((2_u64 << failures.saturating_sub(1).min(5)).min(64))
+}
+
+/// Watches the pinned relay reservation while the role runs: logs one lost-reservation
+/// line when the lease disappears and reserves again with a growing pause; `None`
+/// without a pinned relay and its operations handle.
+pub(super) fn watch_relay_reservation(parts: &ServerParts) -> Option<tokio::task::JoinHandle<()>> {
+    let relay_addr = parts.relay_addr?;
+    let ops = parts.relay_ops.clone()?;
+    let context = SinkContext::capture();
+    // Read here, before the task first runs: a loss right after the start is a loss too.
+    let mut leases = ops.leases();
+    let mut had_lease = ops.has_reservation(relay_addr);
+    Some(tokio::spawn(Box::pin(context.wrap(async move {
+        let mut failures: usize = 0;
+        loop {
+            if had_lease {
+                let lost = leases
+                    .wait_for(|current| !current.iter().any(|lease| lease.relay() == relay_addr))
+                    .await;
+                if lost.is_err() {
+                    break;
+                }
+                had_lease = false;
+                failures = 0;
+                observe::emit("shaar-server: relay reservation outcome=lost".to_owned());
+            }
+            match ops.reserve(relay_addr).await {
+                Ok(_) => {
+                    had_lease = true;
+                    failures = 0;
+                    observe::emit("shaar-server: relay reservation outcome=restored".to_owned());
+                }
+                Err(_) => {
+                    failures = failures.saturating_add(1);
+                    tokio::time::sleep(relay_renew_pause(failures)).await;
+                }
+            }
+        }
+    }))))
+}
+
 /// Completes when the stop signal is set or its sender is gone.
 pub(super) async fn stopped(mut stop: watch::Receiver<bool>) {
     if *stop.borrow() {
@@ -210,4 +255,24 @@ fn spawn_session_inner(
             }
         }
     }));
+}
+
+#[cfg(test)]
+mod renew_pause_tests {
+    use std::time::Duration;
+
+    use super::relay_renew_pause;
+
+    #[test]
+    fn relay_renew_pause_grows_from_two_seconds_and_stays_capped_at_sixty_four() {
+        assert_eq!(relay_renew_pause(0), Duration::from_secs(2));
+        assert_eq!(relay_renew_pause(1), Duration::from_secs(2));
+        assert_eq!(relay_renew_pause(2), Duration::from_secs(4));
+        assert_eq!(relay_renew_pause(3), Duration::from_secs(8));
+        assert_eq!(relay_renew_pause(4), Duration::from_secs(16));
+        assert_eq!(relay_renew_pause(5), Duration::from_secs(32));
+        assert_eq!(relay_renew_pause(6), Duration::from_secs(64));
+        assert_eq!(relay_renew_pause(7), Duration::from_secs(64));
+        assert_eq!(relay_renew_pause(usize::MAX), Duration::from_secs(64));
+    }
 }

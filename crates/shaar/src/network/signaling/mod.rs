@@ -15,12 +15,46 @@ use libp2p_identity::{PeerId, PublicKey as SignalingKey, ed25519};
 #[cfg(test)]
 pub(crate) use shaar_p2p::DiscoveredRelay;
 pub(crate) use shaar_p2p::DiscoveryConfig;
-use shaar_p2p::{Carrier, CarrierHandle, Received};
-use tokio::sync::mpsc;
+use shaar_p2p::{Carrier, CarrierHandle, Received, RelayAddr, RelayLease};
+use tokio::sync::{mpsc, watch};
 
 use crate::identity::Identity;
 
 use super::{FailureKind, NetworkError};
+
+/// Cloneable signaling command capability that owns no sockets.
+#[derive(Clone)]
+pub(crate) struct RelayOperations {
+    handle: CarrierHandle,
+}
+
+impl RelayOperations {
+    pub(crate) async fn reserve(&self, relay: RelayAddr) -> Result<RelayLease, NetworkError> {
+        self.handle
+            .reserve(relay)
+            .await
+            .map_err(NetworkError::signaling_operation)
+    }
+
+    pub(crate) fn has_reservation(&self, relay: RelayAddr) -> bool {
+        self.handle
+            .relay_leases()
+            .borrow()
+            .iter()
+            .any(|lease| lease.relay() == relay)
+    }
+
+    pub(crate) fn leases(&self) -> watch::Receiver<Vec<RelayLease>> {
+        self.handle.relay_leases()
+    }
+
+    pub(crate) async fn release(&self, relay: RelayAddr) -> Result<(), NetworkError> {
+        self.handle
+            .release_relay(relay.peer_id())
+            .await
+            .map_err(NetworkError::signaling_operation)
+    }
+}
 
 /// The most application peers one carrier admits. A Server hands it the keys of
 /// its fallback places only, never its whole allowed-key table.
@@ -100,10 +134,6 @@ mod tests;
 // (chunk 2b); the fixture is #[cfg(test)]-only and invisible otherwise.
 #[cfg(test)]
 pub(crate) use endpoint::RelayFixture;
-
-// Shared with the retained-composition and role layers for relay reserve and
-// release after the endpoint itself has been transferred.
-pub(crate) use endpoint::RelayOperations;
 
 #[cfg(test)]
 impl NativeDial {

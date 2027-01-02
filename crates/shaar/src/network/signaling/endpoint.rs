@@ -2,7 +2,9 @@ use std::{fmt, net::SocketAddr, sync::Arc};
 
 use iroh::{EndpointAddr, TransportAddr, endpoint::VarInt};
 use iroh_base::PublicKey;
-use shaar_p2p::{RelayAddr, RelayLease, SignalingTransport};
+#[cfg(test)]
+use shaar_p2p::RelayLease;
+use shaar_p2p::{RelayAddr, SignalingTransport};
 #[cfg(test)]
 use tokio::sync::watch;
 
@@ -18,7 +20,7 @@ use crate::{
 
 #[cfg(test)]
 use super::DiscoveredRelay;
-use super::{DiscoveryConfig, check_peers, owner::Owned, peer_id};
+use super::{DiscoveryConfig, RelayOperations, check_peers, owner::Owned, peer_id};
 use crate::identity::PeerKey;
 
 #[cfg(test)]
@@ -45,36 +47,6 @@ pub(crate) struct SignaledEndpoint {
 impl fmt::Debug for SignaledEndpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("SignaledEndpoint(..)")
-    }
-}
-
-/// Cloneable signaling command capability that owns no sockets.
-#[derive(Clone)]
-pub(crate) struct RelayOperations {
-    handle: super::CarrierHandle,
-}
-
-impl RelayOperations {
-    pub(crate) async fn reserve(&self, relay: RelayAddr) -> Result<RelayLease, NetworkError> {
-        self.handle
-            .reserve(relay)
-            .await
-            .map_err(NetworkError::signaling_operation)
-    }
-
-    pub(crate) fn has_reservation(&self, relay: RelayAddr) -> bool {
-        self.handle
-            .relay_leases()
-            .borrow()
-            .iter()
-            .any(|lease| lease.relay() == relay)
-    }
-
-    pub(crate) async fn release(&self, relay: RelayAddr) -> Result<(), NetworkError> {
-        self.handle
-            .release_relay(relay.peer_id())
-            .await
-            .map_err(NetworkError::signaling_operation)
     }
 }
 

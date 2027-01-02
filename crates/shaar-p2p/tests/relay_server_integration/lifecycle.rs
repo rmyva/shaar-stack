@@ -223,3 +223,94 @@ async fn reservation_expiration_can_be_verified_with_real_time() {
     server.stop().await.expect("server stop");
     close_clients(vec![first_client]).await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_full_relay_renews_both_held_reservations() {
+    let relay_key = Keypair::generate_ed25519();
+    let relay_peer = relay_key.public().to_peer_id();
+    let first_key = Keypair::generate_ed25519();
+    let second_key = Keypair::generate_ed25519();
+    let first_peer = first_key.public().to_peer_id();
+    let second_peer = second_key.public().to_peer_id();
+    let server = Server::start(
+        relay_key,
+        loopback(),
+        [first_peer, second_peer],
+        Config {
+            max_reservations: 2,
+            reservation_duration: Duration::from_secs(8),
+            ..config()
+        },
+        || {},
+    )
+    .await
+    .expect("full relay starts");
+    let relay = RelayAddr::new(relay_peer, server.address()).expect("relay endpoint");
+    let first = client(first_key, vec![]).await;
+    let second = client(second_key, vec![]).await;
+    let first_lease = first
+        .handle
+        .reserve(relay)
+        .await
+        .expect("first place of the full relay");
+    let second_lease = second
+        .handle
+        .reserve(relay)
+        .await
+        .expect("second place of the full relay");
+    let mut first_leases = first.handle.relay_leases();
+    let mut second_leases = second.handle.relay_leases();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            {
+                let observed = first_leases.borrow_and_update().clone();
+                assert!(
+                    observed.iter().any(|lease| lease.relay() == relay),
+                    "first lease lost on a full relay: {observed:?}"
+                );
+            }
+            {
+                let observed = second_leases.borrow_and_update().clone();
+                assert!(
+                    observed.iter().any(|lease| lease.relay() == relay),
+                    "second lease lost on a full relay: {observed:?}"
+                );
+            }
+            let first_renewed = first_leases.borrow().iter().any(|lease| {
+                lease.relay() == relay && lease.expires_at() > first_lease.expires_at()
+            });
+            let second_renewed = second_leases.borrow().iter().any(|lease| {
+                lease.relay() == relay && lease.expires_at() > second_lease.expires_at()
+            });
+            if first_renewed && second_renewed {
+                break;
+            }
+            tokio::select! {
+                changed = first_leases.changed() => changed.expect("first lease watch remains open"),
+                changed = second_leases.changed() => changed.expect("second lease watch remains open"),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "full relay renewal deadline; first={:?}; second={:?}",
+            first_leases.borrow(),
+            second_leases.borrow()
+        )
+    });
+    first
+        .handle
+        .release_relay(relay_peer)
+        .await
+        .expect("release first renewed reservation");
+    second
+        .handle
+        .release_relay(relay_peer)
+        .await
+        .expect("release second renewed reservation");
+    wait_no_leases(&first.handle).await;
+    wait_no_leases(&second.handle).await;
+    server.stop().await.expect("relay stop");
+    close_clients(vec![first, second]).await;
+}

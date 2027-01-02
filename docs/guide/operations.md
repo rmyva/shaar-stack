@@ -288,6 +288,7 @@ shaar-client: direct attempts candidates=<N> local=<K> connected=<yes|no> elapse
 shaar-client: native link lost age_ms=<MS|-> reason=<paths-gone|peer-closed|transport-closed|timed-out|reset|local|other> max_gap_ms=<MS|-> silent_ms=<MS|-> quic_foreign=<N|->
 shaar-server: record publication outcome=<ok|failed:<TOKEN>> retries=<N>
 shaar-server: record publication queued changed=yes
+shaar-server: relay reservation outcome=<lost|restored>
 shaar: dht <get-finished|get-failed|get-dropped|get-round|get-repeat|get-deadline|query-done|put-start|put-done|put-failed|pace|pace-outcome|put-wait> t=<MS> <NAME>=<N> ... [error=<VARIANT>]
 shaar: spray discover pings=<N> sent_bytes=<N> recv_bytes=<N> found=<yes|no>
 shaar: spray role=<hard|easy> sockets=<N> probes=<N> sent_bytes=<N> recv_bytes=<N> hit=<yes|no> elapsed_ms=<MS>

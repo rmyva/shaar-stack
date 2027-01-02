@@ -80,6 +80,9 @@ pub(in crate::startup::role) struct ServerParts {
     /// Keeps the payload bindings in step with the live table and the lanes' claims;
     /// aborted and joined like the responder, before the payload endpoint closes.
     pub(in crate::startup::role) bindings_task: Option<tokio::task::JoinHandle<()>>,
+    /// Watches the pinned relay reservation while the role runs, logs once on loss,
+    /// and reserves again with a growing pause; stopped and joined before release.
+    pub(in crate::startup::role) relay_watch: Option<tokio::task::JoinHandle<()>>,
     /// The punch desk, only for a relay-less composition that retained a
     /// Yggdrasil bridge; its owner is the responder task.
     pub(in crate::startup::role) desk: Option<DeskHandle>,
@@ -214,6 +217,7 @@ impl ServerParts {
             reserve_op: None,
             punch_task: None,
             bindings_task: None,
+            relay_watch: None,
             desk,
             hits: None,
             hits_down: false,
@@ -294,6 +298,9 @@ impl Drop for ServerParts {
             task.abort();
         }
         if let Some(task) = self.bindings_task.take() {
+            task.abort();
+        }
+        if let Some(task) = self.relay_watch.take() {
             task.abort();
         }
         // Also when no task ran.
@@ -485,6 +492,13 @@ pub(in crate::startup::role) async fn close_parts(
     }
     if let Some(keeper) = parts.tcp_mapping.take() {
         keeper.stop().await;
+    }
+    // Stop the relay renewal watch before releasing the reservation, so it cannot
+    // race with shutdown to reserve again.
+    if let Some(task) = parts.relay_watch.take() {
+        task.abort();
+        // An aborted task ends at its next await: waited for in full, never left behind.
+        let _ = task.await;
     }
     // Release the reservation while signaling is still alive.
     if parts.reserved

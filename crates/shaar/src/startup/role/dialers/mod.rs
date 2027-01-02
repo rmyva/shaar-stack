@@ -17,7 +17,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use iroh_base::PublicKey;
-use shaar_p2p::{RelayAddr, RelayLease};
+use shaar_p2p::RelayAddr;
 
 use crate::native_discovery::runtime::owner::ResolvedAddresses;
 use crate::network::SignaledEndpoint;
@@ -107,7 +107,6 @@ pub(crate) struct NativeDialer<P: NativePort = Arc<SignaledEndpoint>> {
     pending_resolve: Option<HeldLookup<ResolvedAddresses>>,
     /// Configured relay pair (pinned address, retained ops handle); present
     /// only when the signaling settings carry `relay`/`relay_address` (L0).
-    /// The reserved lease is owned here and released in [`Dialer::close`].
     relay: Option<(RelayAddr, RelayOperations)>,
     /// NAT hole-punch link (leaf L4); present only for the relay-less
     /// composition over a retained Yggdrasil bridge.
@@ -120,7 +119,6 @@ pub(crate) struct NativeDialer<P: NativePort = Arc<SignaledEndpoint>> {
     /// The birthday trial offered after the honest punch rounds failed (leaf BDAY-1b);
     /// a lane has one over a punch link (PDN-4).
     spray: Option<super::client::spray::SprayDial<super::client::spray::Real>>,
-    lease: Option<RelayLease>,
     /// Shared OBS-1 resolve observation written after every route decision.
     note: tokio::sync::watch::Sender<Option<ResolveObservation>>,
     /// The configured hint candidates: they split the cached observation by source and
@@ -247,7 +245,6 @@ impl<P: NativePort> NativeDialer<P> {
             punch_epoch: 0,
             scan_epoch: punch::ScanEpoch::new(),
             spray,
-            lease: None,
             note,
             hints: Vec::new(),
             lane: None,
