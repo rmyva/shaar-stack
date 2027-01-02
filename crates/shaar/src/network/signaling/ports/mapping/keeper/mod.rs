@@ -1,6 +1,27 @@
 //! Keeps a socket's mapping alive (leaf PORT-1, step 3) and releases it on stop.
-//! PCP and NAT-PMP renew at least once per recheck, independently of gateway lookup.
+//! PCP and NAT-PMP renew at least once per recheck, independently of gateway lookup. UPnP renews
+//! within `UPNP_RENEW` and at once after a sleep; a service that no longer answers is searched
+//! for again.
 //! A reset epoch or a change of gateway or local address triggers a new mapping.
+
+mod pace;
+#[cfg(test)]
+mod recovery_tests;
+mod report;
+mod wake;
+
+pub(super) use pace::Tuning;
+#[cfg(test)]
+pub(super) use pace::UPNP_RENEW;
+pub use pace::{DEFAULT_TIMING, RouterMapping, State, Timing};
+use pace::{STOP_GRACE, Source, is_live};
+pub(super) use report::Outcome;
+#[cfg(test)]
+pub(super) use report::outcome_line;
+use report::{announce, publish_expiry, publish_pending};
+#[cfg(test)]
+pub(super) use wake::Wake;
+use wake::{WakeCheck, wait_until_due};
 
 use std::{future::Future, net::SocketAddr, time::Duration};
 
@@ -12,138 +33,10 @@ use tokio::{
 
 use super::pcp::{EpochObservation, PcpEpoch};
 use super::{
-    Gateway, MapError, Mapping, Protocol, Transport, home_gateway, map_any_noting, release,
-    renew_noting,
+    Gateway, MapError, MapFailure, Mapping, Protocol, Transport, home_gateway, map_any_noting,
+    rediscover_upnp_noting, release, renew_noting,
 };
 use crate::network::observe::SinkContext;
-
-/// How the keeper paces itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Timing {
-    /// The lifetime asked for at every request.
-    pub lifetime: Duration,
-    /// The bound of one request.
-    pub request_budget: Duration,
-    /// The shortest wait before a renewal, however short the granted lifetime.
-    pub min_renew: Duration,
-    /// The wait before trying again after a refusal or a socket error.
-    pub retry: Duration,
-    /// The wait before trying again when the gateway did not answer at all.
-    pub silent_retry: Duration,
-    /// How often the home router is looked up while its mapping is held. The lookup is local,
-    /// and a few minutes bounds how long a changed network keeps a stale port published.
-    pub recheck: Duration,
-}
-
-/// The pace of the products: two hours asked and renewed at their half, three seconds per
-/// request, and a new try after half a minute, or after ten minutes from a gateway that is silent.
-pub const DEFAULT_TIMING: Timing = Timing {
-    lifetime: Duration::from_secs(7200),
-    request_budget: Duration::from_secs(3),
-    min_renew: Duration::from_secs(30),
-    retry: Duration::from_secs(30),
-    silent_retry: Duration::from_secs(600),
-    recheck: Duration::from_secs(180),
-};
-
-/// How long a stop waits for the answer of a first request that is in flight, so that a grant
-/// the gateway has made is learned and released. The release that follows has its own bound.
-const STOP_GRACE: Duration = Duration::from_millis(500);
-
-/// What the keeper holds now.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum State {
-    /// No mapping is known to be live: the first request is not answered yet, or the granted
-    /// lease ended before the renewal was due.
-    Pending,
-    /// The gateway granted this mapping (its external port may differ from the one asked for).
-    Mapped(Mapping),
-    /// The last request failed; the keeper tries again.
-    Unavailable(MapError),
-}
-
-/// The class of a request result: a line is printed only when it changes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Outcome {
-    Granted(Protocol),
-    Failed(MapError),
-}
-
-impl Outcome {
-    pub(super) fn of(result: &Result<Mapping, MapError>) -> Self {
-        match result {
-            Ok(mapping) => Self::Granted(mapping.protocol),
-            Err(error) => Self::Failed(*error),
-        }
-    }
-}
-
-/// The line for `result` when its class differs from `previous`, else nothing. A grant names the
-/// protocol and the granted lifetime, a failure its reason; never an address or a port.
-pub(super) fn outcome_line(
-    previous: Option<Outcome>,
-    result: &Result<Mapping, MapError>,
-) -> Option<String> {
-    if previous == Some(Outcome::of(result)) {
-        return None;
-    }
-    Some(match result {
-        Ok(mapping) => format!(
-            "shaar: router mapping outcome=granted protocol={} lifetime_s={}",
-            mapping.protocol.token(),
-            mapping.lifetime.as_secs()
-        ),
-        Err(error) => format!("shaar: router mapping outcome=unavailable reason={error}"),
-    })
-}
-
-fn announce(
-    transport: Transport,
-    reported: &mut Option<Outcome>,
-    result: &Result<Mapping, MapError>,
-) {
-    if let Some(line) = reported_line(transport, *reported, result) {
-        crate::network::observe::emit(line);
-    }
-    *reported = Some(Outcome::of(result));
-}
-
-/// A transport-specific line only when the request outcome changed.
-pub(super) fn reported_line(
-    transport: Transport,
-    previous: Option<Outcome>,
-    result: &Result<Mapping, MapError>,
-) -> Option<String> {
-    outcome_line(previous, result).map(|line| {
-        if transport == Transport::Tcp {
-            line.replace("router mapping outcome=", "router TCP mapping outcome=")
-        } else {
-            line
-        }
-    })
-}
-
-/// Which gateway the keeper asks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Source {
-    /// This one.
-    Fixed(Gateway),
-    /// The home router the system names, looked up by the task, again after a failure and
-    /// periodically while its mapping is held.
-    Home,
-}
-
-/// Whether a role asks its router for a mapping of the port its endpoint is bound to.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RouterMapping {
-    /// No mapping is asked for.
-    #[default]
-    Off,
-    /// The home router the system names is asked; the products use this.
-    HomeRouter,
-    /// This gateway is asked, at this pace: for tests and measurements.
-    Gateway(Gateway, Timing),
-}
 
 impl RouterMapping {
     /// Starts keeping the TCP mapping of the port of `bound` when this setting asks for one.
@@ -224,12 +117,35 @@ impl Keeper {
         Self::spawn(Source::Fixed(gateway), port, Transport::Tcp, None, timing)
     }
 
+    #[cfg(test)]
+    pub(super) fn start_with_tuning(
+        gateway: Gateway,
+        port: u16,
+        timing: Timing,
+        tuning: Tuning,
+    ) -> Self {
+        let source = Source::Fixed(gateway);
+        Self::spawn_with(source, port, Transport::Udp, None, timing, tuning)
+    }
+
     fn spawn(
         source: Source,
         port: u16,
         transport: Transport,
         concrete_ip: Option<std::net::IpAddr>,
         timing: Timing,
+    ) -> Self {
+        let tuning = Tuning::system();
+        Self::spawn_with(source, port, transport, concrete_ip, timing, tuning)
+    }
+
+    fn spawn_with(
+        source: Source,
+        port: u16,
+        transport: Transport,
+        concrete_ip: Option<std::net::IpAddr>,
+        timing: Timing,
+        tuning: Tuning,
     ) -> Self {
         let (sender, state) = watch::channel(State::Pending);
         // A named gateway is known before the task runs; a home router only after its lookup.
@@ -240,12 +156,13 @@ impl Keeper {
         let (stop, stopped) = oneshot::channel();
         // The keeper announces outcome changes through the thread-local sink;
         // carry the role sink captured at this spawn edge into the task.
-        let task = tokio::spawn(SinkContext::capture().wrap(keep(
+        let task = tokio::spawn(SinkContext::capture().wrap(keep_with(
             (source, port, transport, concrete_ip, timing),
             sender,
             gateway,
             stopped,
             home_gateway,
+            tuning,
         )));
         Self {
             state,
@@ -304,44 +221,6 @@ impl Drop for Keeper {
     }
 }
 
-/// Publishes `Pending`, but only once: after a `Pending`, no identical state is published again
-/// until another state was seen. A watch receiver keeps only the latest value, so a repeated
-/// `Pending` would overwrite the first unseen one and could never be observed as a new change;
-/// without the flag, `wait_for_renewal` could send a second `Pending` on top of the one the
-/// expiry already published.
-fn publish_pending(pending: &mut bool, state: &watch::Sender<State>) {
-    if !*pending {
-        state.send_replace(State::Pending);
-        *pending = true;
-    }
-}
-
-/// Publishes the expired mapping's transient failure, or the original pending state.
-fn publish_expiry(pending: &mut bool, state: &watch::Sender<State>, transient: Option<MapError>) {
-    if let Some(error) = transient {
-        state.send_replace(State::Unavailable(error));
-        *pending = false;
-    } else {
-        publish_pending(pending, state);
-    }
-}
-
-/// Waits until `due`, leaving `Mapped` at the original grant's deadline even when that deadline
-/// comes first.
-async fn wait_until_due(
-    deadline: Option<Instant>,
-    due: Instant,
-    state: &watch::Sender<State>,
-    pending: &mut bool,
-    transient: Option<MapError>,
-) {
-    if let Some(deadline) = deadline.filter(|deadline| *deadline <= due) {
-        sleep_until(deadline).await;
-        publish_expiry(pending, state, transient);
-    }
-    sleep_until(due).await;
-}
-
 /// Returns a changed gateway or local address, retaining a pending lookup across renewals.
 async fn relocation<F, Fut>(
     granted: Option<Gateway>,
@@ -370,17 +249,50 @@ where
     }
 }
 
-/// Whether the grant of `mapping` is still live at the gateway.
-fn is_live(mapping: &Mapping) -> bool {
-    match mapping.details.lease_deadline {
-        None => true,
-        Some(deadline) => Instant::now() < deadline,
+/// The renewal of `mapping`: at the endpoint it names, or, when `rediscover` says that this
+/// endpoint gave no usable answer, at the UPnP service of `gateway` found anew.
+/// cancel-safe: yes if the caller rolls back `made`.
+async fn renew_held(
+    gateway: Gateway,
+    mapping: &Mapping,
+    timing: Timing,
+    rediscover: bool,
+    made: &mut Option<Mapping>,
+) -> Result<(Mapping, Option<u32>), MapFailure> {
+    let (lifetime, budget) = (timing.lifetime, timing.request_budget);
+    if rediscover {
+        rediscover_upnp_noting(gateway, mapping, lifetime, budget, made).await
+    } else {
+        renew_noting(
+            gateway.address,
+            gateway.local,
+            mapping,
+            lifetime,
+            budget,
+            made,
+        )
+        .await
     }
+}
+
+/// [`keep_with`] at the pace of the products.
+#[cfg(test)]
+async fn keep<F, Fut>(
+    args: (Source, u16, Transport, Option<std::net::IpAddr>, Timing),
+    state: watch::Sender<State>,
+    seen: watch::Sender<Option<Gateway>>,
+    stopped: oneshot::Receiver<()>,
+    lookup: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Option<Gateway>>,
+{
+    keep_with(args, state, seen, stopped, lookup, Tuning::system()).await
 }
 
 /// The task of a keeper; `lookup` names the home router (a parameter so that a test can move the
 /// router between two lookups).
-async fn keep<F, Fut>(
+async fn keep_with<F, Fut>(
     (source, port, transport, concrete_ip, timing): (
         Source,
         u16,
@@ -392,10 +304,16 @@ async fn keep<F, Fut>(
     seen: watch::Sender<Option<Gateway>>,
     mut stopped: oneshot::Receiver<()>,
     mut lookup: F,
+    tuning: Tuning,
 ) where
     F: FnMut() -> Fut,
     Fut: Future<Output = Option<Gateway>>,
 {
+    let Tuning { upnp_renew, wake } = tuning;
+    let mut wake_check = WakeCheck::new(wake);
+    // The next renewal searches for the UPnP service again: set when the kept endpoint gave no
+    // usable answer, cleared by a grant and with the grant it was for.
+    let mut upnp_rediscover = false;
     let mut held: Option<Mapping> = None;
     let mut known: Option<Gateway> = None;
     // The router of the last grant: a failed renewal forgets `known`, not where to delete.
@@ -457,6 +375,7 @@ async fn keep<F, Fut>(
             && let Some(mapping) = held.take()
         {
             transient = None;
+            upnp_rediscover = false;
             publish_pending(&mut pending, &state);
             reported = None;
             // At the same router address the deletion could reach another network's router.
@@ -467,16 +386,15 @@ async fn keep<F, Fut>(
         // A listener on one address is not reached by a mapping to another one.
         let elsewhere = concrete_ip.is_some_and(|ip| ip != gateway.local);
         let result = if elsewhere {
-            Err(super::MapFailure::from(MapError::NoGateway))
+            Err(MapFailure::from(MapError::NoGateway))
         } else if let Some(mapping) = held.as_ref() {
             let mut made = None;
             let answered = {
-                let mut request = Box::pin(renew_noting(
-                    gateway.address,
-                    gateway.local,
+                let mut request = Box::pin(renew_held(
+                    gateway,
                     mapping,
-                    timing.lifetime,
-                    timing.request_budget,
+                    timing,
+                    upnp_rediscover,
                     &mut made,
                 ));
                 tokio::select! {
@@ -538,7 +456,7 @@ async fn keep<F, Fut>(
                 }
             };
             match answered {
-                Ok(result) => result.map_err(super::MapFailure::from),
+                Ok(result) => result.map_err(MapFailure::from),
                 // Stopped: what the gateway granted is released below.
                 Err(late) => {
                     // `map_any_noting` reports the grant with its PCP epoch.
@@ -554,12 +472,14 @@ async fn keep<F, Fut>(
         };
         let (result, observation) = match result {
             Ok((mapping, latest)) => {
+                upnp_rediscover = false;
                 if held.as_ref().map(|old| old.protocol) != Some(mapping.protocol) {
                     epoch = PcpEpoch::new();
                 }
                 (Ok(mapping), latest)
             }
             Err(failure) => {
+                upnp_rediscover |= failure.rediscover;
                 let latest = failure.refusal.and_then(|(protocol, latest)| {
                     held.as_ref()
                         .filter(|m| m.protocol == protocol)
@@ -611,6 +531,7 @@ async fn keep<F, Fut>(
                 // releases it. One past its deadline it is gone.
                 if !held.as_ref().is_some_and(is_live) {
                     held = None;
+                    upnp_rediscover = false;
                 }
                 // The port of a live lease still works when one answer is lost: it stays
                 // published until the lease ends. Without an end nothing would ever withdraw it.
@@ -639,10 +560,12 @@ async fn keep<F, Fut>(
                     let wait = if elsewhere {
                         // Its own network may be back at any lookup.
                         timing.silent_retry.min(timing.recheck)
-                    } else if matches!(
-                        error,
-                        MapError::Silent | MapError::Unsupported | MapError::NoGateway
-                    ) {
+                    } else if !upnp_rediscover
+                        && matches!(
+                            error,
+                            MapError::Silent | MapError::Unsupported | MapError::NoGateway
+                        )
+                    {
                         timing.silent_retry
                     } else {
                         timing.retry
@@ -652,8 +575,13 @@ async fn keep<F, Fut>(
             }
         };
         let watched = granted_at.filter(|_| matches!(source, Source::Home) && held.is_some());
-        let udp = held.as_ref().is_some_and(|m| m.protocol != Protocol::Upnp);
-        let wait = if udp { wait.min(timing.recheck) } else { wait };
+        let protocol = held.as_ref().map(|m| m.protocol);
+        let upnp = protocol == Some(Protocol::Upnp);
+        let wait = match protocol {
+            Some(Protocol::Upnp) => wait.min(upnp_renew),
+            Some(_) => wait.min(timing.recheck),
+            None => wait,
+        };
         let due = Instant::now() + wait;
         tokio::select! {
             biased;
@@ -670,7 +598,14 @@ async fn keep<F, Fut>(
                     seen.send_replace(Some(found));
                 }
             }
-            () = wait_until_due(deadline, due, &state, &mut pending, transient) => {}
+            () = wait_until_due(
+                deadline,
+                due,
+                &state,
+                &mut pending,
+                transient,
+                upnp.then_some(&mut wake_check),
+            ) => {}
         }
     }
     if let (Some(mapping), Some(gateway)) = (held, granted_at)
@@ -681,8 +616,8 @@ async fn keep<F, Fut>(
 }
 
 #[cfg(test)]
-#[path = "tests/relocation.rs"]
+#[path = "../tests/relocation.rs"]
 mod relocation_tests;
 #[cfg(test)]
-#[path = "tests/keeper.rs"]
+#[path = "../tests/keeper.rs"]
 mod tests;

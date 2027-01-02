@@ -4,8 +4,8 @@ use std::{net::IpAddr, time::Duration};
 
 use tokio::time::Instant;
 
-use super::super::{MapError, Mapping, Transport, upnp_mapping};
-use super::{Igd, NO_SUCH_ENTRY, soap, xml};
+use super::super::{MapError, Mapping, Transport};
+use super::{Failure, Igd, NO_SUCH_ENTRY, soap, upnp_mapping, xml};
 
 const MAPPING_NAME: &str = "shaar";
 /// SOAP error: the gateway grants only mappings without a lease.
@@ -52,8 +52,8 @@ pub(in super::super) async fn delete_for(
         .await
         {
             Ok(()) => {}
-            Err(MapError::Refused(NO_SUCH_ENTRY)) => return Ok(()),
-            Err(error) => return Err(error),
+            Err(failure) if failure.error == MapError::Refused(NO_SUCH_ENTRY) => return Ok(()),
+            Err(failure) => return Err(failure.error),
         }
     }
     remove_for(igd, external_port, transport, budget).await
@@ -79,8 +79,12 @@ pub(super) async fn remove_for(
     )
     .await
     {
-        Ok(_) | Err(MapError::Refused(NO_SUCH_ENTRY)) => Ok(()),
-        Err(error) => Err(error),
+        Ok(_)
+        | Err(Failure {
+            error: MapError::Refused(NO_SUCH_ENTRY),
+            ..
+        }) => Ok(()),
+        Err(failure) => Err(failure.error),
     }
 }
 
@@ -92,7 +96,7 @@ pub(super) async fn add(
     lifetime: Duration,
     deadline: Instant,
     made: &mut Option<Mapping>,
-) -> Result<(u16, Option<Instant>), MapError> {
+) -> Result<(u16, Option<Instant>), Failure> {
     let seconds = u32::try_from(lifetime.as_secs()).unwrap_or(u32::MAX);
     match add_port_mapping(igd, local, internal, external, transport, seconds, deadline).await {
         Ok((sent, granted_lease)) => {
@@ -113,16 +117,22 @@ pub(super) async fn add(
             }
             Ok((external, end))
         }
-        Err(MapError::Refused(718)) if is_v2(igd) => {
+        Err(failure) if failure.error == MapError::Refused(718) && is_v2(igd) => {
             // The router has refused this port: silence about another one does not undo that.
             add_any(igd, local, internal, transport, lifetime, deadline, made)
                 .await
-                .map_err(|error| match error {
-                    MapError::Silent | MapError::Io => MapError::Refused(718),
-                    other => other,
+                .map_err(|failure| match failure {
+                    Failure {
+                        error: MapError::Silent | MapError::Io,
+                        ..
+                    } => Failure {
+                        error: MapError::Refused(718),
+                        rediscover: true,
+                    },
+                    failure => failure,
                 })
         }
-        Err(error) => Err(error),
+        Err(failure) => Err(failure),
     }
 }
 
@@ -134,7 +144,7 @@ async fn add_port_mapping(
     transport: Transport,
     lease: u32,
     deadline: Instant,
-) -> Result<(Instant, u32), MapError> {
+) -> Result<(Instant, u32), Failure> {
     let mut lease = lease;
     loop {
         let arguments = format!(
@@ -148,8 +158,12 @@ async fn add_port_mapping(
         let sent = Instant::now();
         match soap(igd, "AddPortMapping", &arguments, deadline).await {
             Ok(_) => return Ok((sent, lease)),
-            Err(MapError::Refused(ONLY_PERMANENT_LEASES)) if lease != 0 => lease = 0,
-            Err(error) => return Err(error),
+            Err(failure)
+                if failure.error == MapError::Refused(ONLY_PERMANENT_LEASES) && lease != 0 =>
+            {
+                lease = 0
+            }
+            Err(failure) => return Err(failure),
         }
     }
 }
@@ -162,7 +176,7 @@ async fn add_any(
     lifetime: Duration,
     deadline: Instant,
     made: &mut Option<Mapping>,
-) -> Result<(u16, Option<Instant>), MapError> {
+) -> Result<(u16, Option<Instant>), Failure> {
     let mut lease = u32::try_from(lifetime.as_secs()).unwrap_or(u32::MAX);
     for _ in 0..3 {
         let arguments = format!(
@@ -176,7 +190,7 @@ async fn add_any(
         let sent = Instant::now();
         match soap(igd, "AddAnyPortMapping", &arguments, deadline).await {
             Ok(body) => {
-                let port = parse_reserved_port(&body)?;
+                let port = parse_reserved_port(&body).map_err(Failure::plain)?;
                 let end = (lease != 0).then(|| sent + Duration::from_secs(lease.into()));
                 let noted =
                     upnp_mapping(igd.clone(), internal, port, None, transport, lifetime, end);
@@ -184,12 +198,16 @@ async fn add_any(
                 verify_entry(igd, local, internal, port, transport, deadline).await?;
                 return Ok((port, end));
             }
-            Err(MapError::Refused(ONLY_PERMANENT_LEASES)) if lease != 0 => lease = 0,
-            Err(MapError::Refused(718)) => {}
-            Err(error) => return Err(error),
+            Err(failure)
+                if failure.error == MapError::Refused(ONLY_PERMANENT_LEASES) && lease != 0 =>
+            {
+                lease = 0
+            }
+            Err(failure) if failure.error == MapError::Refused(718) => {}
+            Err(failure) => return Err(failure),
         }
     }
-    Err(MapError::Refused(718))
+    Err(Failure::plain(MapError::Refused(718)))
 }
 
 fn parse_reserved_port(body: &str) -> Result<u16, MapError> {
@@ -213,7 +231,7 @@ async fn verify_entry(
     external: u16,
     transport: Transport,
     deadline: Instant,
-) -> Result<(), MapError> {
+) -> Result<(), Failure> {
     let arguments = format!(
         "<NewRemoteHost></NewRemoteHost><NewExternalPort>{external}</NewExternalPort>\
          <NewProtocol>{}</NewProtocol>",
@@ -221,16 +239,19 @@ async fn verify_entry(
     );
     let body = soap(igd, "GetSpecificPortMappingEntry", &arguments, deadline)
         .await
-        .map_err(|error| match error {
-            MapError::Refused(code) => MapError::Refused(code),
-            _ => MapError::UnverifiableMapping,
+        .map_err(|failure| Failure {
+            error: match failure.error {
+                MapError::Refused(code) => MapError::Refused(code),
+                _ => MapError::UnverifiableMapping,
+            },
+            rediscover: failure.rediscover,
         })?;
     let client = xml::text(&body, "NewInternalClient");
     let port = xml::text(&body, "NewInternalPort").and_then(|value| value.parse::<u16>().ok());
     match (client, port) {
         (Some(client), Some(port)) if client == local.to_string() && port == internal => Ok(()),
-        (Some(_), Some(_)) => Err(MapError::ForeignMapping),
-        _ => Err(MapError::UnverifiableMapping),
+        (Some(_), Some(_)) => Err(Failure::plain(MapError::ForeignMapping)),
+        _ => Err(Failure::plain(MapError::UnverifiableMapping)),
     }
 }
 

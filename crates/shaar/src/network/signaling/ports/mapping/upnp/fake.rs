@@ -453,7 +453,8 @@ mod tcp_tests {
 
     #[tokio::test]
     async fn tcp_upnp_renew_refreshes_external_ip_and_preserves_it_when_lookup_fails() {
-        use crate::network::signaling::ports::mapping::{Protocol, map_upnp_noting, renew};
+        use crate::network::signaling::ports::mapping::upnp::map_upnp_noting;
+        use crate::network::signaling::ports::mapping::{Protocol, renew};
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},

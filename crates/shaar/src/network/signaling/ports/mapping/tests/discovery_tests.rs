@@ -290,3 +290,210 @@ fn production_ipv4_search_destination_is_ssdp_multicast() {
         "239.255.255.250:1900".parse().unwrap()
     );
 }
+
+#[tokio::test]
+async fn an_empty_url_base_resolves_relative_control_url_against_the_description() {
+    let _flake = crate::startup::facade::tests::Flake959Guard::new("upnp_empty_url_base", || {
+        "empty URLBase must resolve relative controlURL".to_owned()
+    });
+    for url_base in ["<URLBase></URLBase>", "<URLBase/>"] {
+        let desc = fake::description(&[(
+            "urn:schemas-upnp-org:service:WANIPConnection:1",
+            "ctl/IPConn",
+        )])
+        .replacen("<device>", &format!("{url_base}<device>"), 1);
+        let server = fake::start(Script {
+            path: "/upnp/rootDesc.xml".to_owned(),
+            description: desc,
+            ..Script::standard()
+        })
+        .await;
+        let mapping = map_upnp(
+            gateway_for(&server),
+            PORT,
+            Duration::from_secs(7200),
+            BUDGET,
+        )
+        .await
+        .unwrap();
+        assert_eq!(mapping.protocol, Protocol::Upnp);
+        assert_eq!(server.gets(), ["/upnp/rootDesc.xml"]);
+        assert_eq!(server.actions(), ["AddPortMapping", "GetExternalIPAddress"]);
+        assert_eq!(server.posts()[0].path, "/upnp/ctl/IPConn");
+    }
+}
+
+#[tokio::test]
+async fn a_url_base_naming_another_host_is_refused() {
+    let _flake = crate::startup::facade::tests::Flake959Guard::new("upnp_foreign_url_base", || {
+        "foreign URLBase must be refused".to_owned()
+    });
+    let desc = fake::description(&[(
+        "urn:schemas-upnp-org:service:WANIPConnection:1",
+        "/ctl/IPConn",
+    )])
+    .replacen(
+        "<device>",
+        "<URLBase>http://192.0.2.99:5000/upnp/</URLBase><device>",
+        1,
+    );
+    let server = fake::start(Script {
+        description: desc,
+        ..Script::standard()
+    })
+    .await;
+    let result = map_upnp(
+        gateway_for(&server),
+        PORT,
+        Duration::from_secs(7200),
+        BUDGET,
+    )
+    .await;
+    assert_eq!(result, Err(MapError::Unsupported));
+    assert_eq!(server.gets(), ["/rootDesc.xml"]);
+    assert!(server.posts().is_empty());
+}
+
+#[tokio::test]
+async fn upnp_renewal_cap_renews_within_cap_even_for_long_lease() {
+    assert_eq!(super::super::keeper::UPNP_RENEW, Duration::from_secs(600));
+    let _flake = crate::startup::facade::tests::Flake959Guard::new("upnp_renewal_cap", || {
+        "UPnP renewal must fire within the cap".to_owned()
+    });
+    let pcp = super::fake(|_, _| Vec::new()).await;
+    let server = fake::start(Script::standard()).await;
+    let control = crate::native_discovery::runtime::clock::TestClock::new(1_000_000_000);
+    let keeper = super::super::Keeper::start_with_tuning(
+        Gateway {
+            address: pcp.address,
+            upnp: server.ssdp,
+            local: LOCAL,
+        },
+        PORT,
+        super::super::Timing {
+            lifetime: Duration::from_secs(7200),
+            request_budget: Duration::from_secs(2),
+            min_renew: Duration::from_secs(30),
+            retry: Duration::from_millis(100),
+            silent_retry: Duration::from_secs(600),
+            recheck: Duration::from_secs(180),
+        },
+        super::super::keeper::Tuning {
+            upnp_renew: Duration::from_millis(250),
+            wake: super::super::keeper::Wake::with_clock(control.clock(), Duration::from_secs(60)),
+        },
+    );
+    let mut state = keeper.watch();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        state.wait_for(|now| {
+            matches!(now, super::super::State::Mapped(mapping) if mapping.protocol == Protocol::Upnp)
+        }),
+    )
+    .await
+    .expect("UPnP mapped in time")
+    .expect("keeper alive");
+    let first_sent = server
+        .posts()
+        .iter()
+        .find(|post| post.action.ends_with("#AddPortMapping"))
+        .expect("first mapping post")
+        .sent;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if server
+                .posts()
+                .iter()
+                .filter(|post| post.action.ends_with("#AddPortMapping"))
+                .count()
+                >= 2
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("second mapping post in time");
+    let second_sent = server
+        .posts()
+        .iter()
+        .filter(|post| post.action.ends_with("#AddPortMapping"))
+        .nth(1)
+        .expect("second mapping post")
+        .sent;
+    let elapsed = second_sent.duration_since(first_sent);
+    assert!(elapsed >= Duration::from_millis(200) && elapsed < Duration::from_secs(2));
+    tokio::time::timeout(Duration::from_secs(5), keeper.stop())
+        .await
+        .expect("keeper stopped in time");
+}
+
+#[tokio::test]
+async fn wall_clock_jump_triggers_immediate_upnp_renewal() {
+    let _flake = crate::startup::facade::tests::Flake959Guard::new("upnp_wake_renewal", || {
+        "wall-clock jump must trigger immediate UPnP renewal".to_owned()
+    });
+    let pcp = super::fake(|_, _| Vec::new()).await;
+    let server = fake::start(Script::standard()).await;
+    let control = crate::native_discovery::runtime::clock::TestClock::new(1_000_000_000);
+    let keeper = super::super::Keeper::start_with_tuning(
+        Gateway {
+            address: pcp.address,
+            upnp: server.ssdp,
+            local: LOCAL,
+        },
+        PORT,
+        super::super::Timing {
+            lifetime: Duration::from_secs(7200),
+            request_budget: Duration::from_secs(2),
+            min_renew: Duration::from_secs(30),
+            retry: Duration::from_secs(30),
+            silent_retry: Duration::from_secs(600),
+            recheck: Duration::from_secs(180),
+        },
+        super::super::keeper::Tuning {
+            upnp_renew: Duration::from_secs(600),
+            wake: super::super::keeper::Wake::with_clock(
+                control.clock(),
+                Duration::from_millis(20),
+            ),
+        },
+    );
+    let mut state = keeper.watch();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        state.wait_for(|now| {
+            matches!(now, super::super::State::Mapped(mapping) if mapping.protocol == Protocol::Upnp)
+        }),
+    )
+    .await
+    .expect("UPnP mapped in time")
+    .expect("keeper alive");
+    let adds_before = server
+        .posts()
+        .iter()
+        .filter(|post| post.action.ends_with("#AddPortMapping"))
+        .count();
+    control.set_wall(1_000_000_000 + 3 * 3_600 * 1_000_000);
+    control.set_monotonic(5_000_000);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if server
+                .posts()
+                .iter()
+                .filter(|post| post.action.ends_with("#AddPortMapping"))
+                .count()
+                > adds_before
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("renewal after wall-clock jump in time");
+    tokio::time::timeout(Duration::from_secs(5), keeper.stop())
+        .await
+        .expect("keeper stopped in time");
+}
