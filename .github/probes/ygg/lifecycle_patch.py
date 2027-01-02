@@ -22,15 +22,17 @@ PATCH_MODULES = (
     ("crates/yggdrasil/src/core.rs", "core"),
     ("crates/yggdrasil/src/links.rs", "links"),
     ("crates/yggdrasil/src/proto.rs", "proto"),
-    ("crates/ironwood/src/core.rs", "ironwood_core"),
-    ("crates/ironwood/src/encrypted/mod.rs", "ironwood_encrypted"),
-    ("crates/ironwood/src/encrypted/session.rs", "ironwood_session"),
+    ("crates/ironwood/src/core.rs", "ironwood/core"),
+    ("crates/ironwood/src/encrypted/mod.rs", "ironwood/encrypted"),
+    ("crates/ironwood/src/encrypted/session.rs", "ironwood/session"),
+    ("crates/ironwood/src/pathfinder.rs", "ironwood/pathfinder"),
+    ("crates/ironwood/src/router.rs", "ironwood/router"),
 )
 
 
 def _load(module_stem: str):
     path = HERE / "patches" / (module_stem + ".py")
-    spec = importlib.util.spec_from_file_location("ygg_lifecycle_" + module_stem, path)
+    spec = importlib.util.spec_from_file_location("ygg_lifecycle_" + module_stem.replace("/", "_"), path)
     if spec is None or spec.loader is None:
         raise ValueError("lifecycle patch module missing: " + str(path))
     module = importlib.util.module_from_spec(spec)

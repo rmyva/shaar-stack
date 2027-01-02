@@ -3,7 +3,7 @@
 """Exact lifecycle hunks for crates/yggdrasil/src/core.rs (leaf 53.2)."""
 
 ORIGINAL_SHA256 = "9995d4e31105ab6d518c1f25e8869774e81d98beee4a51518f83b2b0d7dab7b5"
-PATCHED_SHA256 = "4add130346b63bdfd9cf595098f6a27bd960d02a5fcbec72ed4980badb6a863e"
+PATCHED_SHA256 = "bd95aef1eb7196cf06a1f2721bdd80c3d31b66bf4d8081c3a4924952d2256dc3"
 
 HUNKS = (
     # Hunk 1: old = lines 7..7
@@ -296,5 +296,44 @@ pub type KeyGate = Box<dyn Fn(&[u8; 32]) -> bool + Send + Sync>;
             return gate(key);
         }
 ''',
+    ),
+)
+
+# No in-band answers, and no configured address in the log.
+HUNKS += (
+    (
+        b'''                TYPE_SESSION_PROTO => {
+                    // Hand the message off to the proto task. This must never
+                    // block: proto handling talks to the router actor and can
+                    // wait on session setup, while this loop is the only source
+                    // of inbound traffic for the TUN. Dropping is safe, remote
+                    // queries time out on the requester side.
+                    if self
+                        .proto_in_tx
+                        .try_send((addr.0, buf[1..n].to_vec()))
+                        .is_err()
+                    {
+                        tracing::debug!("proto queue full, dropping message from {}", &addr);
+                    }
+
+                    // Continue reading, don't return proto messages to caller
+                    continue;
+                }
+''',
+        b'''                TYPE_SESSION_PROTO => {
+                    // In-band questions get no answer: they would name the linked devices
+                    // to any node that has a session. The product asks none itself.
+                    let _ = &self.proto_in_tx;
+                    continue;
+                }
+''',
+    ),
+    (
+        b'''tracing::error!("Failed to listen on {}: {}", addr, e);''',
+        b'''tracing::error!("Failed to start a configured listener: {}", e);''',
+    ),
+    (
+        b'''                    tracing::error!("Failed to add peer {}: {}", uri, e);''',
+        b'''                    tracing::error!("Failed to add a configured peer: {}", e);''',
     ),
 )

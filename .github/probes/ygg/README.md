@@ -32,13 +32,16 @@ preparation run fails closed.
 
 ## Lifecycle patch (leaf 53.2)
 
-`lifecycle_patch.py` and `patches/{core,links,proto,ironwood_core,ironwood_encrypted,ironwood_session}.py` apply
+`lifecycle_patch.py` and `patches/{core,links,proto}.py` with `patches/ironwood/{core,encrypted,pathfinder,router,session}.py` apply
 the reviewed lifecycle corrections to `crates/yggdrasil/src/{core,links,proto}.rs`
 and to `crates/ironwood/src/encrypted/mod.rs` (leaf 53.2b) and `session.rs`
 (OWN-LIMITS-4: a repeated session request carries the time of the repeat; STANDBY-FIRST:
 payloads written before a session stands wait in order and share one request), and to
 `crates/ironwood/src/core.rs` (a peer answers a fresh signature request before the router
-knows it and before its link takes the place of its key) as exact
+knows it and before its link takes the place of its key), to `router.rs` and `pathfinder.rs`
+(a path learned from a packet header is provisional until a signed answer replaces it), to
+`session.rs` also a bound on sessions of keys the node has sent nothing to, to `core.rs` no
+in-band answers, and to `core.rs` and `links.rs` no configured address in a log line, as exact
 byte replacements ("old occurs exactly once") after the content manifest has
 verified the original bytes. Per-file `ORIGINAL_SHA256` pins come from
 `ygg-manifest.json`, which stays unchanged; `PATCHED_SHA256` pins the

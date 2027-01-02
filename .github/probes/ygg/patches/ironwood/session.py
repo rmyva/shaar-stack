@@ -16,7 +16,7 @@ The messages on the wire are the same.
 """
 
 ORIGINAL_SHA256 = "4c67ff61c8a45ac5a90b0d3a3d1015450caed0975aa11f5fa3dcb4f1cbb92aed"
-PATCHED_SHA256 = "953a568e3e8a6b4c6e00872c0d1a068c30b96476edc6c05dff9788d30aac9221"
+PATCHED_SHA256 = "32610befc0173d351c8c5bc5142cd8623280972ceec64056b16c90e9f43782b0"
 
 HUNKS = (
     (
@@ -90,5 +90,111 @@ HUNKS = (
         b"                if let Some(buf_data) = buffered_data {\n",
         b"                // Send buffered data\n"
         b"                for buf_data in buffered_data {\n",
+    ),
+)
+
+# Sessions of keys this node has sent nothing to are bounded.
+HUNKS += (
+    (
+        b'''    // Stats
+    pub rx: u64,
+    pub tx: u64,
+}
+''',
+        b'''    // Stats
+    pub rx: u64,
+    pub tx: u64,
+
+    /// Whether this node has sent the key something: such a session never makes room for a
+    /// newer one.
+    pub ours: bool,
+}
+''',
+    ),
+    (
+        b'''            rx: 0,
+            tx: 0,
+        }
+    }
+
+    /// Recompute all shared secrets''',
+        b'''            rx: 0,
+            tx: 0,
+            ours: false,
+        }
+    }
+
+    /// Recompute all shared secrets''',
+    ),
+    (
+        b'''/// Buffer for data waiting for a session to be established.
+''',
+        b'''/// Most sessions of keys this node has sent nothing to. A stranger's first message makes a
+/// session, so the least recently used of these gives way to a newer one.
+const MAX_UNASKED: usize = 256;
+
+/// Makes room for `new` among the sessions of keys this node has sent nothing to.
+fn make_room(map: &mut HashMap<PublicKey, Arc<std::sync::Mutex<SessionInfo>>>, new: &SessionInfo) {
+    if new.ours {
+        return;
+    }
+    let mut unasked = 0;
+    let mut oldest: Option<(Instant, PublicKey)> = None;
+    for (key, session) in map.iter() {
+        let info = session.lock().unwrap();
+        if info.ours {
+            continue;
+        }
+        unasked += 1;
+        if oldest.is_none_or(|(used, _)| info.last_activity < used) {
+            oldest = Some((info.last_activity, *key));
+        }
+    }
+    if let (true, Some((_, key))) = (unasked >= MAX_UNASKED, oldest) {
+        map.remove(&key);
+    }
+}
+
+/// Buffer for data waiting for a session to be established.
+''',
+    ),
+    (
+        b'''                let mut info = session_arc.lock().unwrap();
+                match info.send_snapshot() {''',
+        b'''                let mut info = session_arc.lock().unwrap();
+                info.ours = true;
+                match info.send_snapshot() {''',
+    ),
+    (
+        b'''        let buffered_data = if let Some(buf) = buffers.remove(ed) {
+''',
+        b'''        let buffered_data = if let Some(buf) = buffers.remove(ed) {
+            // A buffer is what this node wrote before the session stood.
+            info.ours = true;
+''',
+    ),
+    (
+        b'''                let session_arc = Arc::new(std::sync::Mutex::new(info));
+                map.insert(*from, session_arc);
+                drop(map);
+''',
+        b'''                make_room(&mut map, &info);
+                let session_arc = Arc::new(std::sync::Mutex::new(info));
+                map.insert(*from, session_arc);
+                drop(map);
+''',
+    ),
+    (
+        b'''                let session_arc = Arc::new(std::sync::Mutex::new(info));
+                map.insert(*from, session_arc);
+            }
+        }
+''',
+        b'''                make_room(&mut map, &info);
+                let session_arc = Arc::new(std::sync::Mutex::new(info));
+                map.insert(*from, session_arc);
+            }
+        }
+''',
     ),
 )
