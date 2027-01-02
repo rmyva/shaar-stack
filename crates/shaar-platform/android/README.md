@@ -4,7 +4,7 @@ A debuggable, Gradle-free APK that runs the two product executables (`shaar-serv
 
 | File | Purpose |
 |---|---|
-| `AndroidManifest.xml` | `INTERNET`, debuggable, native libraries extracted to disk |
+| `AndroidManifest.xml` | `INTERNET`, debuggable, native libraries extracted to disk; the activity is started by `adb shell` only (permission `DUMP`), there is no launcher icon |
 | `Runner.java` | Starts one named command; allows only `@LIB@/libshaar_*.so`; logs to `files/NAME.log`, exit code to `files/NAME.exit`; `@echo PORT` is a loopback echo target |
 | `build-apk.sh` | `javac` + `d8` + `aapt2` + `zipalign` + `apksigner` from the SDK build-tools |
 | `emulator-up.sh` | Creates the `shaar-x86_64-35` AVD when missing and runs it headless |
