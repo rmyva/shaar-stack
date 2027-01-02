@@ -18,6 +18,7 @@ mod xml;
 use std::{
     io::ErrorKind,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
@@ -26,7 +27,25 @@ use tokio::{
     time::{Instant, timeout_at},
 };
 
-use super::{FIRST_WAIT, MapError, Mapping, Transport};
+use super::{FIRST_WAIT, Gateway, MapError, Mapping, MappingDetails, Protocol, Transport};
+
+/// A failed UPnP action and whether the endpoint gave no usable answer (silence, a socket
+/// error, or an HTTP status without a SOAP error code).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Failure {
+    pub(super) error: MapError,
+    pub(super) rediscover: bool,
+}
+
+impl Failure {
+    pub(super) const fn plain(error: MapError) -> Self {
+        Self {
+            error,
+            rediscover: false,
+        }
+    }
+}
+
 #[cfg(test)]
 pub(super) use entry::delete;
 
@@ -385,7 +404,7 @@ async fn find_control(
     gateway: IpAddr,
     deadline: Instant,
 ) -> Option<(SocketAddr, String, &'static str)> {
-    let url_base = xml::text(xml, "URLBase");
+    let url_base = xml::text(xml, "URLBase").filter(|url| !url.is_empty());
     let base = match url_base.as_deref() {
         Some(url) => parse_url(url).filter(|(address, _)| address.ip() == gateway)?,
         None => base,
@@ -485,7 +504,8 @@ pub(super) async fn map_noting(
     let granted = add(&igd, client, ports, transport, lifetime, deadline, made).await;
     let (external_port, lease_deadline) = match granted {
         Ok(granted) => granted,
-        Err(error) => {
+        Err(failure) => {
+            let error = failure.error;
             // Only the readback can fail after a grant.
             let ours = !matches!(
                 error,
@@ -508,6 +528,79 @@ pub(super) async fn map_noting(
     Ok((igd, external_port, external, lease_deadline))
 }
 
+/// Maps `port` to the same external port at `gateway`, noting grants for rollback.
+pub(super) async fn map_upnp_noting(
+    gateway: Gateway,
+    port: u16,
+    lifetime: Duration,
+    budget: Duration,
+    transport: Transport,
+    made: &mut Option<Mapping>,
+) -> Result<Mapping, MapError> {
+    let ports = (port, port);
+    let (igd, external_port, external_ip, lease_deadline) = map_noting(
+        (gateway.upnp, gateway.local, gateway.local, ports),
+        transport,
+        lifetime,
+        budget,
+        made,
+    )
+    .await?;
+    Ok(upnp_mapping(
+        igd,
+        port,
+        external_port,
+        external_ip,
+        transport,
+        lifetime,
+        lease_deadline,
+    ))
+}
+
+pub(super) fn upnp_mapping(
+    igd: Igd,
+    internal_port: u16,
+    external_port: u16,
+    external_ip: Option<IpAddr>,
+    transport: Transport,
+    lifetime: Duration,
+    lease_deadline: Option<Instant>,
+) -> Mapping {
+    Mapping {
+        protocol: Protocol::Upnp,
+        internal_port,
+        transport,
+        external_port,
+        external_ip,
+        lifetime,
+        details: MappingDetails {
+            lease_deadline,
+            nonce: [0; 12],
+            igd: Some(Arc::new(igd)),
+        },
+    }
+}
+
+/// [`renew`] at the gateway's service found anew, for a router that no longer answers where it
+/// did. The grant is noted in `made` and nothing is deleted here: the port is the held one.
+/// cancel-safe: yes when the caller reconciles `made` after cancellation.
+pub(super) async fn rediscover_renew(
+    (ssdp, bind, client, ports): (SocketAddr, IpAddr, IpAddr, (u16, u16)),
+    transport: Transport,
+    lifetime: Duration,
+    budget: Duration,
+    made: &mut Option<Mapping>,
+) -> Result<(Igd, u16, Option<IpAddr>, Option<Instant>), Failure> {
+    let deadline = Instant::now() + budget;
+    let igd = discover(ssdp, bind, deadline)
+        .await
+        .map_err(Failure::plain)?;
+    let (external_port, lease_deadline) =
+        add(&igd, client, ports, transport, lifetime, deadline, made).await?;
+    let external = external_address(&igd, Instant::now() + EXTERNAL_BUDGET).await;
+    Ok((igd, external_port, external, lease_deadline))
+}
+
 /// Asks again for a mapping that [`map`] made: the same request, which the gateway reads as a
 /// renewal. cancel-safe: yes when the caller reconciles `made` after cancellation.
 pub(super) async fn renew(
@@ -518,7 +611,7 @@ pub(super) async fn renew(
     lifetime: Duration,
     budget: Duration,
     made: &mut Option<Mapping>,
-) -> Result<(u16, Option<Instant>, Option<IpAddr>), MapError> {
+) -> Result<(u16, Option<Instant>, Option<IpAddr>), Failure> {
     let deadline = Instant::now() + budget;
     let (external_port, lease_deadline) =
         add(igd, local, ports, transport, lifetime, deadline, made).await?;
@@ -538,7 +631,7 @@ async fn soap(
     action: &str,
     arguments: &str,
     deadline: Instant,
-) -> Result<String, MapError> {
+) -> Result<String, Failure> {
     let service = igd.service;
     let body = format!(
         "<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\"\
@@ -550,12 +643,20 @@ async fn soap(
         format!("SOAPAction: \"{service}#{action}\""),
     ];
     let request = http::request("POST", igd.control, &igd.path, &headers, &body);
-    let response = http::exchange(igd.control, &request, deadline).await?;
+    let response = http::exchange(igd.control, &request, deadline)
+        .await
+        .map_err(|error| Failure {
+            error,
+            rediscover: matches!(error, MapError::Silent | MapError::Io),
+        })?;
     if response.status == 200 {
         return Ok(response.body);
     }
-    let code = xml::text(&response.body, "errorCode")
-        .and_then(|code| code.parse().ok())
-        .unwrap_or(response.status);
-    Err(MapError::Refused(code))
+    match xml::text(&response.body, "errorCode").and_then(|code| code.parse().ok()) {
+        Some(code) => Err(Failure::plain(MapError::Refused(code))),
+        None => Err(Failure {
+            error: MapError::Refused(response.status),
+            rediscover: true,
+        }),
+    }
 }

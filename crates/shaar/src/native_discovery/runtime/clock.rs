@@ -12,14 +12,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ClockSample {
+pub(crate) struct ClockSample {
     pub(super) wall_us: i64,
     pub(super) monotonic_before_us: u64,
     pub(super) monotonic_after_us: u64,
 }
 
 #[derive(Clone)]
-pub(super) enum Clock {
+pub(crate) enum Clock {
     System {
         origin: Instant,
     },
@@ -31,7 +31,7 @@ pub(super) enum Clock {
 }
 
 impl Clock {
-    pub(super) fn system() -> Self {
+    pub(crate) fn system() -> Self {
         Self::System {
             origin: Instant::now(),
         }
@@ -93,11 +93,11 @@ impl TestClock {
         self.wall.store(wall_us, Ordering::SeqCst);
     }
 
-    pub(super) fn set_monotonic(&self, monotonic_us: u64) {
+    pub(crate) fn set_monotonic(&self, monotonic_us: u64) {
         self.monotonic.store(monotonic_us, Ordering::SeqCst);
     }
 
-    pub(super) fn clock(&self) -> Clock {
+    pub(crate) fn clock(&self) -> Clock {
         Clock::Controlled {
             wall: Arc::clone(&self.wall),
             monotonic: Arc::clone(&self.monotonic),
@@ -114,7 +114,7 @@ pub(super) const WAKE_GAP_US: i128 = 30_000_000;
 /// monotonic clock between the stored sample and `now`: one detected
 /// sleep/wake. The caller stores `now` as the next baseline; a failed sample
 /// (never stored) keeps the baseline so the next success sees the whole jump.
-pub(super) fn woke(previous: &mut Option<ClockSample>, now: ClockSample) -> bool {
+pub(crate) fn woke(previous: &mut Option<ClockSample>, now: ClockSample) -> bool {
     previous.replace(now).is_some_and(|last| {
         let wall = i128::from(now.wall_us) - i128::from(last.wall_us);
         let monotonic = i128::from(now.monotonic_before_us) - i128::from(last.monotonic_before_us);
@@ -126,7 +126,7 @@ impl Clock {
     /// A sample for wake detection; `None` when the read fails. The reflexive
     /// loop is not a clock-fault authority — the publisher's sampled paths
     /// keep that role — so a failed read here only skips one check.
-    pub(super) fn wake_sample(&self) -> Option<ClockSample> {
+    pub(crate) fn wake_sample(&self) -> Option<ClockSample> {
         self.sample().ok()
     }
 }

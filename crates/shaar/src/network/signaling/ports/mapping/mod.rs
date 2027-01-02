@@ -305,7 +305,7 @@ async fn map_any_noting(
         Ok(grant) => return Ok(grant),
         Err(failure) => failure.error,
     };
-    match map_upnp_noting(gateway, port, lifetime, budget, transport, made).await {
+    match upnp::map_upnp_noting(gateway, port, lifetime, budget, transport, made).await {
         Ok(mapping) => Ok((mapping, None)),
         Err(second) if second.weight() > first.weight() => Err(second),
         Err(_) => Err(first),
@@ -321,59 +321,7 @@ pub async fn map_upnp(
     lifetime: Duration,
     budget: Duration,
 ) -> Result<Mapping, MapError> {
-    map_upnp_noting(gateway, port, lifetime, budget, Transport::Udp, &mut None).await
-}
-
-async fn map_upnp_noting(
-    gateway: Gateway,
-    port: u16,
-    lifetime: Duration,
-    budget: Duration,
-    transport: Transport,
-    made: &mut Option<Mapping>,
-) -> Result<Mapping, MapError> {
-    let ports = (port, port);
-    let (igd, external_port, external_ip, lease_deadline) = upnp::map_noting(
-        (gateway.upnp, gateway.local, gateway.local, ports),
-        transport,
-        lifetime,
-        budget,
-        made,
-    )
-    .await?;
-    Ok(upnp_mapping(
-        igd,
-        port,
-        external_port,
-        external_ip,
-        transport,
-        lifetime,
-        lease_deadline,
-    ))
-}
-
-fn upnp_mapping(
-    igd: upnp::Igd,
-    internal_port: u16,
-    external_port: u16,
-    external_ip: Option<IpAddr>,
-    transport: Transport,
-    lifetime: Duration,
-    lease_deadline: Option<Instant>,
-) -> Mapping {
-    Mapping {
-        protocol: Protocol::Upnp,
-        internal_port,
-        transport,
-        external_port,
-        external_ip,
-        lifetime,
-        details: MappingDetails {
-            lease_deadline,
-            nonce: [0; 12],
-            igd: Some(Arc::new(igd)),
-        },
-    }
+    upnp::map_upnp_noting(gateway, port, lifetime, budget, Transport::Udp, &mut None).await
 }
 
 /// Renews `mapping` for `lifetime` more. A PCP or NAT-PMP mapping gets the same request with the
@@ -474,11 +422,54 @@ async fn renew_noting(
     .await
 }
 
-/// A mapping failure with the refusal epoch of the protocol that refused, when it gave one.
+/// Searches for the UPnP service of `gateway` again and asks it for the ports of `mapping`. A
+/// grant is noted in `made`, so that [`discard_relocation`] gives back only one of another port.
+/// cancel-safe: yes if the caller rolls back `made` on cancellation or failure.
+async fn rediscover_upnp_noting(
+    gateway: Gateway,
+    mapping: &Mapping,
+    lifetime: Duration,
+    budget: Duration,
+    made: &mut Option<Mapping>,
+) -> Result<(Mapping, Option<u32>), MapFailure> {
+    let ports = (mapping.internal_port, mapping.external_port);
+    let (igd, external_port, external_ip, lease_deadline) = Box::pin(upnp::rediscover_renew(
+        (gateway.upnp, gateway.local, gateway.local, ports),
+        mapping.transport,
+        lifetime,
+        budget,
+        made,
+    ))
+    .await?;
+    let found = upnp::upnp_mapping(
+        igd,
+        mapping.internal_port,
+        external_port,
+        external_ip.or(mapping.external_ip),
+        mapping.transport,
+        lifetime,
+        lease_deadline,
+    );
+    Ok((found, None))
+}
+
+/// A mapping failure with the refusal epoch of the protocol that refused, when it gave one, and
+/// whether the kept UPnP endpoint gave no usable answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MapFailure {
     error: MapError,
     refusal: Option<(Protocol, u32)>,
+    rediscover: bool,
+}
+
+impl From<upnp::Failure> for MapFailure {
+    fn from(failure: upnp::Failure) -> Self {
+        Self {
+            error: failure.error,
+            refusal: None,
+            rediscover: failure.rediscover,
+        }
+    }
 }
 
 impl From<MapError> for MapFailure {
@@ -486,6 +477,7 @@ impl From<MapError> for MapFailure {
         Self {
             error,
             refusal: None,
+            rediscover: false,
         }
     }
 }
@@ -542,6 +534,7 @@ async fn map_with(
             return Err(MapFailure {
                 error: MapError::Refused(code.into()),
                 refusal: epoch.map(|epoch| (Protocol::Pcp, epoch)),
+                rediscover: false,
             });
         }
         Ok((pcp::Reply::NatPmpOnly, _)) | Err(MapError::Silent) => {}
@@ -568,6 +561,7 @@ async fn map_with(
         Some(decoded.map_err(|code| MapFailure {
             error: MapError::Refused(code),
             refusal: Some((Protocol::NatPmp, epoch)),
+            rediscover: false,
         }))
     })
     .await??;
