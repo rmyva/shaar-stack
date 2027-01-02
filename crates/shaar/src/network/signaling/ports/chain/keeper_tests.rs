@@ -537,6 +537,8 @@ async fn a_silent_outer_renewal_with_live_leases_is_repeated() {
     assert_emitted(&chain.lines, &[]);
 }
 
+// Linux refuses a datagram to the broadcast address without the option; Windows does not.
+#[cfg(target_os = "linux")]
 #[tokio::test(start_paused = true)]
 async fn an_outer_socket_error_with_live_leases_keeps_the_chain() {
     let now = Instant::now();

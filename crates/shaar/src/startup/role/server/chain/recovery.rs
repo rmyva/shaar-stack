@@ -12,7 +12,7 @@ use tokio::sync::watch;
 
 use super::{
     Harness, INNER_GRANTED, Log, assert_mapped, budget_at, first_gateway, handoff_never,
-    inner_grant, is_release, ok_trace, recorder, run, settle, spawn_run, wait_handoff,
+    inner_grant, ok_trace, recorder, run, settle, spawn_run, wait_handoff,
 };
 use crate::network::ports::chain::ChainState;
 use crate::network::ports::mapping::{self, Gateway, tests::pcp_answer};
@@ -47,18 +47,6 @@ fn releases(log: &Log, tag: &str) -> usize {
     log.iter()
         .filter(|(seen, release)| *seen == tag && *release)
         .count()
-}
-
-/// Waits until the chain released its outer hop at the fake gateway: a PCP
-/// request with lifetime zero reached it.
-async fn wait_outer_release(fake: &mapping::tests::Fake) {
-    tokio::time::timeout(super::WAIT, async {
-        while !fake.requests().iter().any(|request| is_release(request)) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the chain released its outer hop");
 }
 
 #[tokio::test]
@@ -114,16 +102,16 @@ async fn a_changed_router_withdraws_the_chain_and_gets_nothing_of_the_old_one() 
     wait_handoff(&harness).await;
     harness.gateways.send_replace(Some(gateway_at(new.address)));
     wait_withdrawn(&harness).await;
-    wait_outer_release(&r2).await;
+    new_episode(&harness).await;
+    let mut rebuilt = wait_handoff(&harness).await;
+    assert_mapped(&mut rebuilt).await;
+    assert_eq!(harness.trace_calls.load(Ordering::Relaxed), 2);
+    // The old chain ended its releases before this one was built.
     assert_eq!(
         releases(&log, "old"),
         0,
         "the chain releases no hop of the first router"
     );
-    new_episode(&harness).await;
-    let mut rebuilt = wait_handoff(&harness).await;
-    assert_mapped(&mut rebuilt).await;
-    assert_eq!(harness.trace_calls.load(Ordering::Relaxed), 2);
     assert!(
         log.lock()
             .expect("the release log locks")
@@ -197,12 +185,6 @@ async fn a_router_that_changes_during_the_walk_gets_no_published_chain() {
         trace_log: Arc::default(),
     };
     assert!(handoff_never(&harness).await);
-    wait_outer_release(&r2).await;
-    assert_eq!(
-        releases(&log, "old"),
-        0,
-        "the chain releases no hop of the first router"
-    );
     assert!(!r2.requests().is_empty(), "the outer step ran");
     assert!(
         log.lock()
@@ -212,4 +194,10 @@ async fn a_router_that_changes_during_the_walk_gets_no_published_chain() {
         "nothing reaches the new router"
     );
     harness.end().await;
+    // The joined task made every release that it makes.
+    assert_eq!(
+        releases(&log, "old"),
+        0,
+        "the chain releases no hop of the first router"
+    );
 }

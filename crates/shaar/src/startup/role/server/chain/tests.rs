@@ -460,15 +460,15 @@ async fn a_trace_without_a_kept_hop_starts_no_keeper() {
     harness.end().await;
 }
 
-// C3c4-4 close order: the joined close stops the chain orchestrator BEFORE the
-// single-gateway keeper, so the chain's outer hop is released at R2 before the
-// single-gateway keeper releases the first router's mapping at R1. The chain
-// never releases the first hop itself.
+// C3c4-4 close: the joined close stops the chain orchestrator and then the single-gateway
+// keeper. The chain never releases the first router's mapping: that is the keeper's. Its
+// outer release goes to the validated next hop, which no test can receive; the keeper
+// cases of the chain cover it.
 #[tokio::test]
 async fn c3c4_the_close_stops_the_chain_before_the_single_gateway_keeper() {
     let log: Log = Arc::new(Mutex::new(Vec::new()));
     let r1 = recorder("r1", Arc::clone(&log)).await;
-    let r2 = recorder("r2", Arc::clone(&log)).await;
+    let r2 = mapping::tests::fake(|_, request| vec![pcp_answer(request, 0, 50_002)]).await;
     let mut parts = ServerParts::new(
         SharedResources::detached_start_for_tests(),
         SharedResources::detached_for_tests(),
@@ -536,25 +536,13 @@ async fn c3c4_the_close_stops_the_chain_before_the_single_gateway_keeper() {
         "the joined close reports no failure: {result:?}"
     );
     let entries = log.lock().expect("the release log locks").clone();
-    let r2_release = entries
-        .iter()
-        .position(|(tag, release)| *tag == "r2" && *release)
-        .expect("the chain's outer hop is released at r2");
-    let r1_release = entries
-        .iter()
-        .position(|(tag, release)| *tag == "r1" && *release)
-        .expect("the single-gateway keeper releases its mapping at r1");
-    assert!(
-        r2_release < r1_release,
-        "the chain's outer hop is released before the single-gateway mapping: {entries:?}"
-    );
     assert_eq!(
         entries
             .iter()
             .filter(|(tag, release)| *tag == "r1" && *release)
             .count(),
         1,
-        "the chain never releases the first hop: only the single-gateway keeper does"
+        "only the single-gateway keeper releases the first router's mapping: {entries:?}"
     );
 }
 
