@@ -48,18 +48,12 @@ SUITES = {
     "carrier-circuit": ("shaar-p2p", ("carrier::driver::circuit_io::",)),
     "roles": ("shaar-p2p", ("discovery::roles::",)),
     "contacts": ("shaar-p2p", ("discovery::roles::infrastructure::tests::contacts::",)),
-    "discovery-config": ("shaar-p2p", (
-        "discovery::tests::", "discovery::canonical_tests::", "discovery_address_",
-    )),
+    "discovery-config": ("shaar-p2p", ("discovery::tests::", "discovery::canonical_tests::", "discovery_address_")),
     "addresses": ("shaar-p2p", ("discovery_address_",)),
     "destination-guard": ("shaar-p2p", ("destination_guard_",)),
     "owned-dns": ("shaar-p2p", ("owned_dns_", "wire_dns_", "dns::tests::support::")),
-    "carrier-relay": ("shaar-p2p", (
-        "carrier::driver::relay::", "carrier::driver::relay_retention_tests::",
-        "carrier::driver::relay_roles_tests::",
-    )),
-    "relay-gate": ("shaar-p2p", ("carrier::driver::roles_gate_tests::", "carrier::driver::roles_tests::",
-                                 "infrastructure::tests::identification::handoff::")),
+    "carrier-relay": ("shaar-p2p", ("carrier::driver::relay::", "carrier::driver::relay_retention_tests::", "carrier::driver::relay_roles_tests::")),
+    "relay-gate": ("shaar-p2p", ("carrier::driver::roles_gate_tests::", "carrier::driver::roles_tests::", "infrastructure::tests::identification::handoff::")),
     "relay-measure": ("shaar-p2p", ("carrier::driver::relay_measure_budget::",)),
     "relay-server": ("shaar-p2p", ("relay_server::",)),
     "p2p-bridge": ("shaar-p2p", ("bridge::",)),
@@ -74,10 +68,8 @@ SUITES = {
     "sdk-admission": ("shaar", ("network::admission::",)),
     "sdk-forwarding": ("shaar", ("network::forwarding::",)),
     # The one admission case that the backend recipes own.
-    "backend-parked-set": ("shaar", (
-        "network::admission::policy::pending::tests::"
-        "real_first_datagrams_fill_the_parked_set_and_the_allowed_peer_still_connects",
-    )),
+    "backend-parked-set": ("shaar", ("network::admission::policy::pending::tests::"
+                                     "real_first_datagrams_fill_the_parked_set_and_the_allowed_peer_still_connects",)),
     "native-discovery": ("shaar", ("native_discovery::",)),
     "sdk-path": ("shaar", ("path::",)),
     # The B3 dispatch boundary: the exact new dispatch test modules only.
@@ -108,31 +100,15 @@ SUITES = {
     "sdk-guide": ("shaar", ("startup::facade::tests::guide::",)),
     "sdk-startup": ("shaar", ("startup::",)),
     # The encrypted resolver and its cache, with every test outside it that resolves through it or builds its plan.
-    "sdk-bootstrap-dns": ("shaar", (
-        "startup::preflight::",
-        "startup::tests::preflight_tests::",
-        "startup::tests::role_tests::lifecycle_cases::efficiency::",
-        "identity::provision::network::tests::",
-    )),
+    "sdk-bootstrap-dns": ("shaar", ("startup::preflight::", "startup::tests::preflight_tests::",
+                                    "startup::tests::role_tests::lifecycle_cases::efficiency::", "identity::provision::network::tests::")),
     # Addresses, live keys and rotation: every facade server run holds its lease and control cell.
-    "sdk-flex": ("shaar", (
-        "startup::facade::server::",
-        "startup::facade::tests::",
-        "startup::facade::runtime::",
-        "startup::role::server::dispatch::",
-        "startup::tests::role_tests::lifecycle_cases::",
-    )),
+    "sdk-flex": ("shaar", ("startup::facade::server::", "startup::facade::tests::",
+                           "startup::facade::runtime::", "startup::role::server::dispatch::", "startup::tests::role_tests::lifecycle_cases::")),
     # The shared runtime: everything that starts a facade role, and the budgets that size it.
-    "sdk-runtime": ("shaar", (
-        "startup::facade::",
-        "startup::budget::",
-        "startup::role::server::dispatch::",
-        "startup::tests::role_tests::lifecycle_cases::",
-    )),
-    "startup-dht-contract": ("shaar", (
-        "startup::tests::role_tests::lifecycle_cases::efficiency::"
-        "known_and_cold_startup_measure_first_target_bytes_without_ready_route_bias",
-    )),
+    "sdk-runtime": ("shaar", ("startup::facade::", "startup::budget::", "startup::role::server::dispatch::", "startup::tests::role_tests::lifecycle_cases::")),
+    "startup-dht-contract": ("shaar", ("startup::tests::role_tests::lifecycle_cases::efficiency::"
+                                       "known_and_cold_startup_measure_first_target_bytes_without_ready_route_bias",)),
     # The messenger example application: the pure core library cases only.
     "apps": ("shaar-messenger", ("",)),
 }
@@ -156,15 +132,12 @@ RULES = (
     ("crates/shaar-p2p/src/carrier/relay/tests/listener_outcomes.rs", ("relay-server",)),
     ("crates/shaar-p2p/tests/relay_expiry/codec.rs", ("carrier-relay",)),
     ("crates/shaar/src/network/mod.rs", ("sdk-network",)),
-    ("crates/shaar/src/network/session/observe.rs", ("sdk-network",)),
     ("crates/shaar/src/network/session", ("sdk-network",)),
     ("crates/shaar/src/network/error.rs", ("sdk-network",)),
     ("crates/shaar-p2p/src/carrier/driver/runtime/protocols/", ("protocols",)),
     ("crates/shaar-p2p/src/carrier/driver/runtime/infrastructure_tests/identification.rs", ("protocols",)),
-    ("crates/shaar-p2p/src/carrier/driver/runtime/infrastructure_tests/discovery_public.rs", ("infrastructure",)),
     ("crates/shaar-p2p/src/carrier/driver/runtime/infrastructure", ("infrastructure",)),
     ("crates/shaar-p2p/src/carrier/driver/runtime/boundary", ("carrier-core",)),
-    ("crates/shaar-p2p/src/carrier/driver/runtime/events.rs", ("carrier-core",)),
     ("crates/shaar-p2p/src/carrier/driver/runtime/events/mod.rs", ("carrier-core",)),
     ("crates/shaar-p2p/src/carrier/driver/runtime/events/request_owner.rs", ("carrier-core",)),
     ("crates/shaar-p2p/src/carrier/driver/runtime/events/request_owner_tests.rs", ("carrier-core",)),
@@ -188,13 +161,8 @@ RULES = (
     ("crates/shaar-p2p/src/dns/transport", ("destination-guard",)),
     ("crates/shaar-p2p/src/dns/", ("owned-dns",)),
     (".github/scripts/p2p/discovery/simple_dns/", ("native-discovery",)),
-    ("crates/shaar/src/native_discovery/runtime/tests/fixture.rs",
-     ("native-discovery", "startup-dht-contract")),
-    ("crates/shaar/src/native_discovery/runtime/tests/fixture/",
-     ("native-discovery", "startup-dht-contract")),
-    # The growth-miss case module stays on the existing native-discovery suite.
-    ("crates/shaar/src/native_discovery/runtime/owner/resolver/growth_tests.rs",
-     ("native-discovery",)),
+    ("crates/shaar/src/native_discovery/runtime/tests/fixture.rs", ("native-discovery", "startup-dht-contract")),
+    ("crates/shaar/src/native_discovery/runtime/tests/fixture/", ("native-discovery", "startup-dht-contract")),
     ("crates/shaar/src/native_discovery/", ("native-discovery",)),
     ("crates/shaar/src/path/", ("sdk-path",)),
     # `preflight/mod.rs` and `resolve.rs` sit on every role start and stay with the whole startup suite.
@@ -206,111 +174,48 @@ RULES = (
     ("crates/shaar/src/startup/preflight/resolve/a3_", ("sdk-bootstrap-dns",)),
     ("crates/shaar/src/startup/facade/server/peer/actions.rs", ("sdk-startup", "sdk-path")),
     ("crates/shaar/src/startup/facade/server/peer/retry_api.rs", ("sdk-startup", "sdk-path")),
-    ("crates/shaar/src/startup/facade/server/peer/tests.rs", ("sdk-startup",)),
     ("crates/shaar/src/startup/role/client/run_loop/actions.rs", ("sdk-startup", "sdk-path")),
-    ("crates/shaar/src/startup/role/client/run_loop/disconnect_tests.rs", ("sdk-startup",)),
-    ("crates/shaar/src/startup/role/client/spray/offer.rs", ("sdk-startup",)),
-    ("crates/shaar/src/startup/role/client/spray_tests/pause_cycle.rs", ("sdk-startup",)),
-    ("crates/shaar/src/startup/role/client/run_loop/direct.rs", ("sdk-startup",)),
-    ("crates/shaar/src/startup/facade/tests/composed/messenger_composed/standby/actions.rs",
-     ("sdk-startup", "sdk-path")),
-    ("crates/shaar/src/startup/facade/tests/composed/messenger_composed/standby/economy.rs",
-     ("sdk-startup", "sdk-path")),
-    ("crates/shaar/src/startup/role/server/dispatch/attached_role/watch_cases/mod.rs",
-     ("server-dispatch", "sdk-startup")),
-    ("crates/shaar/src/startup/role/server/dispatch/attached_role/watch_cases/actions.rs",
-     ("server-dispatch", "sdk-startup")),
-    ("crates/shaar/src/startup/role/server/dispatch/attached_role/watch_cases/pause_cases.rs",
-     ("server-dispatch", "sdk-startup")),
-    ("crates/shaar/src/startup/role/server/dispatch/attached_role/tests.rs",
-     ("server-dispatch", "sdk-startup")),
-    ("crates/shaar/src/startup/role/server/dispatch/attached_role/mod.rs",
-     ("server-dispatch", "sdk-startup", "sdk-path")),
-    ("crates/shaar/src/startup/facade/server/peer/watch.rs", ("sdk-startup",)),
+    ("crates/shaar/src/startup/facade/tests/composed/messenger_composed/standby/actions.rs", ("sdk-startup", "sdk-path")),
+    ("crates/shaar/src/startup/facade/tests/composed/messenger_composed/standby/economy.rs", ("sdk-startup", "sdk-path")),
+    ("crates/shaar/src/startup/role/server/dispatch/attached_role/mod.rs", ("sdk-startup", "sdk-path")),
     ("crates/shaar/src/startup/facade/server/flex/", ("sdk-flex",)),
     ("crates/shaar/src/startup/role/server/dispatch/tests/", ("server-dispatch",)),
-    (
-        "crates/shaar/src/startup/role/server/dispatch/dispatch_tests.rs",
-        ("server-dispatch",),
-    ),
-    (
-        "crates/shaar/src/startup/role/server/overlay/mod.rs",
-        ("sdk-work-gate-b1b", "server-overlay"),
-    ),
-    (
-        "crates/shaar/src/startup/role/server/overlay/",
-        ("server-overlay",),
-    ),
-    ("crates/shaar/src/startup/role/server/dispatch/", ("server-dispatch", "sdk-startup")),
-    # The B1b budget work sources and their accounts test module keep their own
-    # narrower entries ahead of the broad facade runtime/ and startup prefixes.
-    ("crates/shaar/src/startup/facade/budget/", ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/runtime/tests/work/accounts.rs",
-     ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/runtime/generation/work.rs",
-     ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/server/mod.rs",
-     ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/client.rs",
-     ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/runtime/generation_tests/threads/config.rs",
-     ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/runtime/tests/work/accounts/",
-     ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/runtime/tests/work/raw_seams.rs",
-     ("sdk-work-gate-b1b", "sdk-startup")),
-    ("crates/shaar/src/startup/facade/runtime/tests/work/mod.rs",
-     ("sdk-work-gate-b1b", "sdk-startup")),
+    ("crates/shaar/src/startup/role/server/dispatch/dispatch_tests.rs", ("server-dispatch",)),
+    ("crates/shaar/src/startup/role/server/overlay/mod.rs", ("sdk-work-gate-b1b", "server-overlay")),
+    ("crates/shaar/src/startup/role/server/overlay/", ("server-overlay",)),
+    ("crates/shaar/src/startup/facade/runtime/tests/work/accounts.rs", ("sdk-startup",)),
+    ("crates/shaar/src/startup/facade/runtime/generation/work.rs", ("sdk-startup",)),
+    ("crates/shaar/src/startup/facade/runtime/generation_tests/threads/config.rs", ("sdk-startup",)),
+    ("crates/shaar/src/startup/facade/runtime/tests/work/accounts/", ("sdk-startup",)),
+    ("crates/shaar/src/startup/facade/runtime/tests/work/raw_seams.rs", ("sdk-startup",)),
+    ("crates/shaar/src/startup/facade/runtime/tests/work/mod.rs", ("sdk-startup",)),
     ("crates/shaar/src/startup/facade/runtime/", ("sdk-runtime",)),
-    ("crates/shaar/src/startup/facade/tests/sink.rs", ("sdk-startup",)),
-    # The direct reaping suite keeps its own narrower entry ahead of the broad facade tests prefix.
-    ("crates/shaar/src/startup/facade/tests/direct/reaping.rs", ("sdk-startup",)),
-    ("crates/shaar/src/startup/facade/tests/", ("sdk-startup",)),
-    ("crates/shaar/src/startup/facade/tests/direct/", ("sdk-startup",)),
-    ("crates/shaar/src/startup/facade/tests/composed/weighted.rs", ("sdk-startup",)),
-    ("crates/shaar/src/startup/facade/tests/composed/", ("sdk-startup",)),
-    ("crates/shaar/src/startup/tests/role_tests/", ("sdk-startup",)),
-    ("crates/shaar/src/startup/relay.rs", ("sdk-startup",)),
-    ("crates/shaar/src/startup/resources/maintain/tests/held_lookup_retry_tests.rs", ("sdk-startup",)),
-    (
-        "crates/shaar/src/startup/resources/maintain/tests/held_lookup_retry_deadline_tests.rs",
-        ("sdk-startup",),
-    ),
-    ("crates/shaar/src/startup/resources/maintain/tests/publication_gate_tests.rs", ("sdk-startup",)),
     ("crates/shaar/src/startup/", ("sdk-startup",)),
     ("crates/shaar/src/identity/address_key/", ("sdk-identity", "native-discovery")),
     ("crates/shaar/src/identity/", ("sdk-identity",)),
     # The shared address rules live under config/ and decide in every layer that dials or publishes.
-    ("crates/shaar/src/config/raw/address_scope", ("sdk-config", "sdk-admission", "sdk-signaling",
-                                                   "sdk-forwarding", "native-discovery", "sdk-startup")),
-    ("crates/shaar/src/config/network/own_relay/", ("sdk-config",)),
-    ("crates/shaar/src/config/network/ygg/", ("sdk-config",)),
-    ("crates/shaar/src/config/network/", ("sdk-config",)),
+    ("crates/shaar/src/config/raw/address_scope", ("sdk-config", "sdk-admission", "sdk-signaling", "sdk-forwarding", "native-discovery", "sdk-startup")),
     ("crates/shaar/src/config/", ("sdk-config",)),
     # Documented examples are parsed verbatim by the tests of their owners.
     ("docs/guide/sdk-example", ("sdk-startup",)),
     ("docs/guide/examples/allowlist", ("server-guide",)),
     ("docs/guide/examples/server", ("sdk-config",)),
     ("docs/guide/examples/client", ("sdk-config",)),
-    (
-        "crates/shaar/src/network/signaling/owner.rs",
-        ("sdk-work-gate-b1b", "sdk-signaling"),
-    ),
-    (
-        "crates/shaar/src/network/signaling/spray/run.rs",
-        ("sdk-work-gate-b1b", "sdk-signaling"),
-    ),
-    ("crates/shaar/src/network/signaling/ports/mapping/tests/", ("sdk-signaling",)),
-    ("crates/shaar/src/network/signaling/ports/mapping/", ("sdk-signaling",)),
+    ("crates/shaar/src/network/signaling/owner.rs", ("sdk-work-gate-b1b", "sdk-signaling")),
+    ("crates/shaar/src/network/signaling/spray/run.rs", ("sdk-work-gate-b1b", "sdk-signaling")),
     ("crates/shaar/src/network/signaling/", ("sdk-signaling",)),
-    ("crates/shaar/src/network/admission/budget/", ("sdk-admission",)),
     ("crates/shaar/src/network/admission/", ("sdk-admission",)),
-    ("crates/shaar/src/network/forwarding/lifecycle_tests/rate_policy.rs", ("sdk-forwarding",)),
-    ("crates/shaar/src/network/forwarding/pump/rate_tests.rs", ("sdk-forwarding",)),
     ("crates/shaar/src/network/forwarding/", ("sdk-forwarding",)),
 )
+
+# Deleted workflow paths stay selectable: cumulative integration-base diffs list removed paths.
+DELETED_PATHS = frozenset({
+    ".github/workflows/nat-topology.yml",
+    ".github/workflows/quic-nat.yml",
+    ".github/workflows/noq-gate.yml",
+})
+
 PROOFS = (
-    (".github/probes/nat-topology/quic/product/", "ci_policy"),
     (".github/probes/nat-topology/", "ci_policy"),
     (".github/probes/native-graph-proof/", "native_graph"),
     (".github/probes/native-graph-multibase/", "native_graph"),
@@ -356,9 +261,6 @@ PROOFS = (
     (".github/workflows/platform-build.yml", "ci_policy"),
     # The merged gate workflow owning both the iroh bridge and noq backend jobs.
     (".github/workflows/iroh-gate.yml", "ci_policy"),
-    # Deleted workflow paths (nat-topology.yml, quic-nat.yml, noq-gate.yml) stay selectable:
-    # cumulative integration-base diffs list removed paths.
-    (".github/workflows/noq-gate.yml", "ci_policy"),
     (".github/actions/dependency-advisories/", "ci_policy"),
     (".github/actions/prepare-sources/", "ci_policy"),
     (".github/actions/lifecycle-diagnostics/", "ci_policy"),
@@ -549,10 +451,9 @@ def select(paths, *, full=False):
                         owned = [proof]
                         break
         if not owned:
-            # Exactly the absent retired workflows stay selectable: cumulative
+            # Exactly the absent deleted paths stay selectable: cumulative
             # integration-base diffs still list their removed paths.
-            if path in {".github/workflows/nat-topology.yml", ".github/workflows/quic-nat.yml"} \
-                    and not os.path.isfile(path):
+            if path in DELETED_PATHS and not os.path.isfile(path):
                 flags["ci_policy"] = True
                 owned = ["ci_policy"]
             else:

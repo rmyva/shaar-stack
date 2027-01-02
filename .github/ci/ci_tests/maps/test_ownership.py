@@ -4,8 +4,10 @@ import importlib.util
 import os
 from pathlib import Path
 import re
+import subprocess
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[4]
 SPEC = importlib.util.spec_from_file_location("ownership_policy", ROOT / ".github/ci/policy.py")
@@ -85,6 +87,85 @@ def library_tests(package):
 def filters_of(path, package):
     return [value for spec in POLICY.select([path])["targets"]
             if spec["package"] == package and spec["kind"] == "lib" for value in spec["filters"]]
+
+
+def tracked_files():
+    raw = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT)
+    return [name for name in raw.decode("utf-8").split("\0") if name]
+
+
+def outcome(path, *, rules=None, proofs=None):
+    """Policy result for one path, or None when the policy rejects it."""
+    with patch.object(POLICY, "RULES", POLICY.RULES if rules is None else rules), \
+            patch.object(POLICY, "PROOFS", POLICY.PROOFS if proofs is None else proofs):
+        try:
+            return POLICY.select([path])
+        except ValueError:
+            return None
+
+
+def signature(result):
+    """The result fields a rule or proof removal must change."""
+    if result is None:
+        return None
+    return result["selection"], result["targets"], result["suites"]
+
+
+def rule_failures(tracked, rules=None):
+    """Rules that own no tracked file or whose removal changes no selection."""
+    rules = POLICY.RULES if rules is None else rules
+    owners, failures = {}, []
+    for path in tracked:
+        index = next((i for i, (prefix, _) in enumerate(rules) if path.startswith(prefix)), None)
+        if index is None:
+            continue
+        base = outcome(path, rules=rules)
+        if base is None or signature(outcome(path, rules=())) == signature(base):
+            continue
+        owners.setdefault(index, []).append(path)
+    for index in range(len(rules)):
+        if index not in owners:
+            failures.append((index, "no tracked file"))
+            continue
+        removed = rules[:index] + rules[index + 1:]
+        for path in owners[index]:
+            base = outcome(path, rules=rules)
+            test = outcome(path, rules=removed)
+            if test is None or signature(test) != signature(base):
+                break
+        else:
+            failures.append((index, "no selection change"))
+    return failures
+
+
+def proof_failures(tracked, proofs=None):
+    """Proofs that own no tracked file or whose removal changes no selection."""
+    proofs = POLICY.PROOFS if proofs is None else proofs
+    owners, failures = {}, []
+    for path in tracked:
+        # RULES-owned paths skip PROOFS in select(), so they cannot witness a proof.
+        if any(path.startswith(prefix) for prefix, _ in POLICY.RULES):
+            continue
+        index = next((i for i, (prefix, _) in enumerate(proofs) if path.startswith(prefix)), None)
+        if index is None:
+            continue
+        base = outcome(path, proofs=proofs)
+        if base is None or signature(outcome(path, proofs=())) == signature(base):
+            continue
+        owners.setdefault(index, []).append(path)
+    for index in range(len(proofs)):
+        if index not in owners:
+            failures.append((index, "no tracked file"))
+            continue
+        removed = proofs[:index] + proofs[index + 1:]
+        for path in owners[index]:
+            base = outcome(path, proofs=proofs)
+            test = outcome(path, proofs=removed)
+            if test is None or signature(test) != signature(base):
+                break
+        else:
+            failures.append((index, "no selection change"))
+    return failures
 
 
 class OwnershipTests(unittest.TestCase):
@@ -237,6 +318,39 @@ class OwnershipTests(unittest.TestCase):
         self.assertTrue(all(docs[name] for name in ("ci_policy", "relay", "carrier", "carrier_frames")))
         with self.assertRaisesRegex(ValueError, "No test impact rule"):
             POLICY.select([".github/workflows/never-existed.yml"])
+
+    def test_deleted_workflow_paths_stay_selectable_and_absent(self):
+        tracked = set(tracked_files())
+        for path in sorted(POLICY.DELETED_PATHS):
+            with self.subTest(path=path):
+                self.assertNotIn(path, tracked)
+                self.assertFalse((ROOT / path).exists())
+                result = POLICY.select([path])
+                self.assertIn("ci_policy", result["selection"])
+                self.assertIs(result["selection"]["ci_policy"], True)
+
+    def test_every_rule_and_proof_owns_a_tracked_file_and_changes_selection(self):
+        tracked = tracked_files()
+        rules = [(POLICY.RULES[index][0], reason) for index, reason in rule_failures(tracked)]
+        self.assertEqual(rules, [])
+        proofs = [(POLICY.PROOFS[index][0], reason) for index, reason in proof_failures(tracked)]
+        self.assertEqual(proofs, [])
+
+    def test_the_guard_reports_unmatched_and_redundant_rules(self):
+        tracked = ["crates/shaar/src/startup/relay.rs"]
+        unmatched = (("crates/nowhere/phantom/", ("sdk-startup",)),)
+        self.assertEqual(rule_failures(tracked, unmatched), [(0, "no tracked file")])
+        redundant = (("crates/shaar/src/startup/", ("sdk-startup",)),
+                     ("crates/shaar/src/", ("sdk-startup",)))
+        self.assertEqual(rule_failures(tracked, redundant),
+                         [(0, "no selection change"), (1, "no tracked file")])
+        proofs = ((".github/", "ci_policy"), (".github/ci/", "ci_policy"))
+        self.assertEqual(proof_failures([".github/ci/policy.py"], proofs),
+                         [(0, "no selection change"), (1, "no tracked file")])
+        self.assertEqual(proof_failures(tracked, (("crates/nowhere/phantom/", "ci_policy"),)),
+                         [(0, "no tracked file")])
+        with self.assertRaisesRegex(ValueError, "No test impact rule"):
+            POLICY.select(["crates/shaar/src/nowhere/unknown.rs"])
 
 
 if __name__ == "__main__":
