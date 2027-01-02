@@ -188,12 +188,12 @@ pub(crate) use admission::hit::{HitResume, closes_sent};
 #[doc(hidden)]
 pub use error::RefusalLines;
 pub use error::{FailureKind, NetworkError};
-pub(crate) use forwarding::LocalForward;
 pub(crate) use forwarding::StreamGate;
 pub use forwarding::{
     DEFAULT_MAX_FRAME, ForwardError, ForwardStats, FrameError, FrameReader, FrameWriter, Framed,
     SendStart, ServeReport, ServiceStream, observe,
 };
+pub(crate) use forwarding::{LocalForward, Unforwarded};
 pub use session::Session;
 pub use session::observe::{
     ConnectionActionError, ConnectionObserver, ConnectionSnapshot, ConnectionState,

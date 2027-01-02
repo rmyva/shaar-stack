@@ -235,45 +235,6 @@ where
     }
 }
 
-use super::AcceptBackoff;
-
-/// [`AcceptBackoff`] for a loop that keeps serving other events during the pause:
-/// the pause is part of the next accept, not of the loop.
-#[derive(Default)]
-pub struct PacedAccept {
-    backoff: AcceptBackoff,
-    resume: Option<tokio::time::Instant>,
-}
-
-impl PacedAccept {
-    /// cancel-safe: YES if `accept` is; the end of the pause is kept.
-    pub async fn wait<T>(
-        &self,
-        accept: impl std::future::Future<Output = std::io::Result<T>>,
-    ) -> std::io::Result<T> {
-        if let Some(at) = self.resume {
-            tokio::time::sleep_until(at).await;
-        }
-        accept.await
-    }
-
-    /// The accepted value, or `None` after a failure, which starts the next pause.
-    pub fn settle<T>(&mut self, accepted: std::io::Result<T>) -> Option<T> {
-        match accepted {
-            Ok(value) => {
-                self.backoff.succeeded();
-                self.resume = None;
-                Some(value)
-            }
-            Err(_) => {
-                crate::network::observe::emit_str("shaar: local accept failed");
-                self.resume = Some(tokio::time::Instant::now() + self.backoff.failed());
-                None
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 #[tokio::test(start_paused = true)]
 async fn attempts_and_pauses_follow_the_settings() {

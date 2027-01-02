@@ -50,6 +50,19 @@ pub(crate) enum LocalForward {
     },
 }
 
+/// A forward that failed, with its input when the open itself was lost with the session: not
+/// one byte of it was read, so it may be opened over another one.
+pub(crate) struct Unforwarded {
+    pub(crate) error: ForwardError,
+    pub(crate) input: Option<LocalForward>,
+}
+
+impl From<ForwardError> for Unforwarded {
+    fn from(error: ForwardError) -> Self {
+        Self { error, input: None }
+    }
+}
+
 #[cfg(test)]
 mod lifecycle_tests;
 #[cfg(test)]
@@ -452,112 +465,8 @@ impl Session {
     /// At most 16 calls are admitted; no SDK task or waiting admission queue is created.
     /// cancel-safe: NO — cancellation drops TCP and resets this QUIC stream only.
     pub async fn forward(&self, tcp: TcpStream) -> Result<ForwardStats, ForwardError> {
-        self.forward_input(LocalForward::Tcp(tcp)).await
-    }
-
-    /// Shared worker body for both forwarding inputs. The stream permit is
-    /// taken here; setup, reply and pumping keep it, the worker and the
-    /// cloned link until copying ends. cancel-safe: NO — like `forward`.
-    pub(crate) async fn forward_input(
-        &self,
-        input: LocalForward,
-    ) -> Result<ForwardStats, ForwardError> {
-        match input {
-            LocalForward::Tcp(tcp) => {
-                let _permit = self
-                    .streams
-                    .try_acquire()
-                    .map_err(|_| ForwardError::Capacity)?;
-                let result = async {
-                    let stream = protocol::open(&self.connection).await?;
-                    pump::pump(stream, tcp).await
-                }
-                .await;
-                Self::classified(result, || self.connection.close_reason())
-            }
-            LocalForward::Tracked { kind, mut reply } => {
-                let _permit = match self.streams.try_acquire() {
-                    Ok(permit) => permit,
-                    Err(_) => {
-                        // A failed permit is classified for the caller, never `Closed`.
-                        return Self::failed_tracked(reply, ForwardError::Capacity, || None);
-                    }
-                };
-                // Caller disappearance during setup is selected against
-                // `open`; the vanished caller's guarded stream is dropped.
-                let opened = tokio::select! {
-                    biased;
-                    opened = protocol::open(&self.connection) => opened,
-                    () = std::future::poll_fn(|cx| reply.poll_closed(cx)) => {
-                        // An abandoned request is not a path failure.
-                        return Ok(ForwardStats { to_peer: 0, from_peer: 0 });
-                    }
-                };
-                let stream = match opened {
-                    Ok(stream) => stream,
-                    Err(error) => {
-                        // Every classified setup failure (including the
-                        // close-reason mapping) reaches the caller unchanged.
-                        return Self::failed_tracked(reply, error, || {
-                            self.connection.close_reason()
-                        });
-                    }
-                };
-                let (app, worker_half) = tokio::io::duplex(8192);
-                if reply
-                    .send(Ok((ServiceStream::from_duplex(app), kind)))
-                    .is_err()
-                {
-                    return Ok(ForwardStats {
-                        to_peer: 0,
-                        from_peer: 0,
-                    });
-                }
-                let (read, write) = tokio::io::split(worker_half);
-                Self::classified(pump::copy_halves(stream, read, write).await, || {
-                    self.connection.close_reason()
-                })
-            }
-        }
-    }
-
-    /// The single close-reason classification of one worker result.
-    fn classified(
-        result: Result<ForwardStats, ForwardError>,
-        close_reason: impl FnOnce() -> Option<iroh::endpoint::ConnectionError>,
-    ) -> Result<ForwardStats, ForwardError> {
-        result.map_err(|error| {
-            if matches!(error, ForwardError::LimitReached) {
-                return error;
-            }
-            match close_reason() {
-                Some(reason) => {
-                    observe::emit(observe::forward_lost_line(observe::close_cause(&reason)));
-                    if matches!(error, ForwardError::TargetUnavailable) {
-                        error
-                    } else {
-                        ForwardError::from_connection_error(reason)
-                    }
-                }
-                None => {
-                    if matches!(error, ForwardError::PathUnavailable) {
-                        observe::emit(observe::forward_lost_line("open-failed"));
-                    }
-                    error
-                }
-            }
-        })
-    }
-
-    /// Delivers one classified failure to the tracked caller via the oneshot.
-    fn failed_tracked(
-        reply: oneshot::Sender<Result<(ServiceStream, PathKind), ForwardError>>,
-        error: ForwardError,
-        close_reason: impl FnOnce() -> Option<iroh::endpoint::ConnectionError>,
-    ) -> Result<ForwardStats, ForwardError> {
-        let error = Self::classified(Err(error), close_reason).unwrap_err();
-        let _ = reply.send(Err(error));
-        Err(error)
+        let forwarded = self.forward_input(LocalForward::Tcp(tcp)).await;
+        forwarded.map_err(|failed| failed.error)
     }
 
     /// Serves only this validated fixed loopback target, never a peer-supplied address.

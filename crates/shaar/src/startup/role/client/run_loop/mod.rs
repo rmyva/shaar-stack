@@ -4,123 +4,16 @@
 
 pub(in crate::startup) mod actions;
 pub(in crate::startup) mod direct;
+mod ingress;
 
 use super::*;
 use crate::network::observe::SinkContext;
 use crate::startup::facade::WorkLane;
 
-/// Pause after a failed local accept (for example descriptor exhaustion, which
-/// fails again immediately): 10 ms doubling to 1 s, reset by a successful accept.
-#[derive(Default)]
-struct AcceptBackoff(u32);
-
-impl AcceptBackoff {
-    const BASE: std::time::Duration = std::time::Duration::from_millis(10);
-    const CAP: std::time::Duration = std::time::Duration::from_secs(1);
-
-    fn failed(&mut self) -> std::time::Duration {
-        let delay = Self::BASE
-            .saturating_mul(1_u32 << self.0.min(16))
-            .min(Self::CAP);
-        self.0 = self.0.saturating_add(1);
-        delay
-    }
-
-    fn succeeded(&mut self) {
-        self.0 = 0;
-    }
-}
-
-pub use direct::{PacedAccept, dial_direct};
-
-/// One admitted ingress event: an accepted local TCP connection or one
-/// tracked SDK open request (`None` = the tracked receiver closed).
-enum Ingress {
-    Tcp(std::io::Result<(TcpStream, SocketAddr)>),
-    Tracked(Option<OpenReply>),
-}
-
-/// Waits for the next ingress event. When both sources are enabled the
-/// default (fair) select chooses between ready sources; a closed tracked
-/// receiver disables only that source. Both primitives are cancel-safe.
-async fn next_ingress(
-    listener: Option<&mut TcpListener>,
-    openings: &mut Option<tokio::sync::mpsc::Receiver<OpenReply>>,
-) -> Ingress {
-    let accept = async {
-        match listener {
-            Some(listener) => listener.accept().await,
-            None => std::future::pending().await,
-        }
-    };
-    match openings.as_mut() {
-        Some(openings) => {
-            tokio::select! {
-                accepted = accept => Ingress::Tcp(accepted),
-                request = openings.recv() => Ingress::Tracked(request),
-            }
-        }
-        None => Ingress::Tcp(accept.await),
-    }
-}
-
-/// The live lease and the worker set: borrowed field by field, because the
-/// owned pump keeps `parts.payload` borrowed across the whole loop.
-type Lease = Option<(PathKind, Arc<dyn RouteLink>)>;
-type Workers = JoinSet<(PathKind, Result<ForwardStats, ForwardError>)>;
-
-/// Admits one TCP stream under the live lease and the worker cap.
-fn spawn_tcp_forward(
-    lease: &Lease,
-    workers: &mut Workers,
-    stream: TcpStream,
-    context: &SinkContext,
-) {
-    if let Some((kind, link)) = lease.as_ref() {
-        let link = Arc::clone(link);
-        let kind = *kind;
-        let context = context.clone();
-        workers.spawn(context.wrap_gated(
-            async move {
-                let result = link.forward(LocalForward::Tcp(stream)).await;
-                (kind, result)
-            },
-            WorkLane::Worker,
-        ));
-    }
-}
-
-/// Admits one tracked SDK open request: the captured lease is re-checked,
-/// already-cancelled callers are skipped, and a missing lease answers
-/// `PathUnavailable` — never a remembered kind. No `ForwardStarted` is
-/// emitted: only raw TCP probes count as forward starts.
-fn spawn_tracked_forward(
-    lease: &Lease,
-    workers: &mut Workers,
-    reply: OpenReply,
-    context: &SinkContext,
-) {
-    if reply.is_closed() {
-        return;
-    }
-    match lease.as_ref() {
-        Some((kind, link)) => {
-            let link = Arc::clone(link);
-            let kind = *kind;
-            let context = context.clone();
-            workers.spawn(context.wrap_gated(
-                async move {
-                    let result = link.forward(LocalForward::Tracked { kind, reply }).await;
-                    (kind, result)
-                },
-                WorkLane::Worker,
-            ));
-        }
-        None => {
-            let _ = reply.send(Err(ForwardError::PathUnavailable));
-        }
-    }
-}
+pub use direct::dial_direct;
+pub use ingress::PacedAccept;
+use ingress::{Ingress, next_ingress, spawn_parked, spawn_tcp_forward, spawn_tracked_forward};
+pub(super) use ingress::{Waiting, Workers};
 
 /// Answers every queued open with why the role ends and takes no more.
 fn refuse_openings(
@@ -132,14 +25,6 @@ fn refuse_openings(
         while let Ok(reply) = openings.try_recv() {
             let _ = reply.send(Err(why));
         }
-    }
-}
-
-/// Resolves at `at`; never without one. cancel-safe: YES — the instant is the caller's.
-async fn due(at: Option<tokio::time::Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
     }
 }
 
@@ -198,12 +83,16 @@ pub(super) async fn run_parts(
     emit_payload_acquired(parts.events.as_ref(), parts.payload.is_some());
     // Split borrow of the owned pump for the select arm.
     let mut pump = parts.payload.as_mut().map(|(_, pump)| pump);
-    let mut accept_backoff = AcceptBackoff::default();
+    let mut accepts = PacedAccept::default();
     loop {
         // Reap finished forward workers without blocking on the other arms.
         while let Some(joined) = parts.workers.try_join_next() {
             match joined {
-                Ok((kind, outcome)) => {
+                Ok(finished) => {
+                    // A lost open is parked and reports when it ends.
+                    let Some((kind, outcome)) = parts.waiting.settle(finished) else {
+                        continue;
+                    };
                     observe::emit(observe::session_line(
                         observe::Product::Client,
                         observe::RoutePath::from_kind(kind),
@@ -253,9 +142,15 @@ pub(super) async fn run_parts(
             (rounds.resume_at(), rounds.settle_at())
         });
         let paused = resume_at.is_some();
+        spawn_parked(
+            &parts.lease,
+            &mut parts.workers,
+            &mut parts.waiting,
+            &context,
+        );
         if parts.lease.is_some()
-            && parts.workers.len() < MAX_FORWARDS
-            && let Some(stream) = parts.waiting.take()
+            && parts.workers.len() + parts.waiting.parked() < MAX_FORWARDS
+            && let Some(stream) = parts.waiting.round.take()
         {
             parts.owner.as_mut().expect("live").stream_opened();
             spawn_tcp_forward(&parts.lease, &mut parts.workers, stream, &context);
@@ -279,7 +174,7 @@ pub(super) async fn run_parts(
                     let answer = action.apply(owner).await;
                     if disconnect {
                         parts.lease = None;
-                        parts.waiting = None;
+                        parts.waiting = Waiting::default();
                         if let Some(openings) = parts.openings.as_mut() {
                             while openings.try_recv().is_ok() {}
                         }
@@ -340,6 +235,7 @@ pub(super) async fn run_parts(
                     if let Some(denied) = denied {
                         denied.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
+                    parts.waiting.refuse(ForwardError::AccessDenied);
                     refuse_openings(&mut parts.openings, ForwardError::AccessDenied);
                     let error = StartupError::AccessDenied;
                     parts.outcome = Some(error.clone());
@@ -349,12 +245,14 @@ pub(super) async fn run_parts(
                 Some(Err(_)) => match rounds.as_deref_mut() {
                     Some(rounds) => {
                         parts.lease = None;
-                        parts.waiting = None;
+                        // A parked open keeps its own bound: the next round may take it.
+                        parts.waiting.round = None;
                         observe::emit(rounds.pause());
                         #[cfg(test)]
                         emit(parts.events.as_ref(), RoleEvent::RoundPaused);
                     }
                     None => {
+                        parts.waiting.refuse(ForwardError::PathUnavailable);
                         refuse_openings(&mut parts.openings, ForwardError::PathUnavailable);
                         let error = StartupError::Exhausted;
                         parts.outcome = Some(error.clone());
@@ -362,89 +260,78 @@ pub(super) async fn run_parts(
                     }
                 },
             },
-            () = due(resume_at), if paused => {
+            () = ingress::due_at(resume_at), if paused => {
                 if let Some(rounds) = rounds.as_deref_mut() {
                     rounds.resumed();
                 }
                 parts.owner.as_mut().expect("live parts retain the path owner").new_round();
             }
-            () = due(settle_at), if settle_at.is_some() => {
+            () = ingress::due_at(settle_at), if settle_at.is_some() => {
                 if let Some(rounds) = rounds.as_deref_mut() {
                     rounds.settled(parts.lease.is_some());
                 }
             }
+            () = ingress::due_at(parts.waiting.due()) => parts.waiting.expire(),
             ingress = next_ingress(
-                parts.listener.as_mut(),
+                parts.listener.as_ref().map(|listener| listener.accept()),
+                &accepts,
                 &mut parts.openings,
             ),
-                if paused || (parts.lease.is_some() && parts.workers.len() < MAX_FORWARDS) => {
+                if paused || (parts.lease.is_some()
+                    && parts.workers.len() + parts.waiting.parked() < MAX_FORWARDS) => {
                 // A new stream may shorten the wait for the next direct attempt.
                 if !paused && matches!(ingress, Ingress::Tcp(Ok(_)) | Ingress::Tracked(Some(_))) {
                     let owner = parts.owner.as_mut().expect("live parts retain the path owner");
                     owner.stream_opened();
                 }
                 match ingress {
-                    Ingress::Tcp(Ok((stream, _))) if paused => {
-                        accept_backoff.succeeded();
-                        if let Some(rounds) = rounds.as_deref_mut()
-                            .filter(|rounds| rounds.demand_due())
-                        {
-                            parts.waiting = Some(stream);
-                            rounds.resumed();
-                            parts.owner.as_mut().expect("live").new_round();
+                    // Local accept hiccups never kill the client; the next accept is paced, so a
+                    // persistent failure cannot spin the loop.
+                    Ingress::Tcp(accepted) => match accepts.settle(accepted) {
+                        None => {}
+                        Some((stream, _)) if paused => {
+                            if let Some(rounds) = rounds.as_deref_mut()
+                                .filter(|rounds| rounds.demand_due())
+                            {
+                                parts.waiting.round = Some(stream);
+                                rounds.resumed();
+                                parts.owner.as_mut().expect("live").new_round();
+                            }
                         }
-                    }
-                    Ingress::Tracked(Some(reply)) if paused => {
-                        let _ = reply.send(Err(ForwardError::PathUnavailable));
-                    }
-                    Ingress::Tcp(accepted) => match accepted {
-                        Ok((stream, _)) => {
-                            accept_backoff.succeeded();
+                        Some((stream, _)) => {
                             spawn_tcp_forward(&parts.lease, &mut parts.workers, stream, &context);
                             #[cfg(test)]
                             if let Some((kind, _)) = parts.lease.as_ref() {
                                 emit(parts.events.as_ref(), RoleEvent::ForwardStarted(*kind));
                             }
                         }
-                        // Local accept hiccups never kill the client; the retry is
-                        // paced so a persistent failure cannot spin the loop.
-                        Err(_) => {
-                            crate::network::observe::emit_str("shaar: local accept failed");
-                            tokio::select! {
-                                biased;
-                                () = &mut *shutdown => break,
-                                () = tokio::time::sleep(accept_backoff.failed()) => {}
-                            }
-                        }
                     },
-                    Ingress::Tracked(request) => match request {
-                        Some(reply) => {
-                            spawn_tracked_forward(
-                                &parts.lease,
-                                &mut parts.workers,
-                                reply,
-                                &context,
-                            );
-                        }
-                        // A closed tracked receiver disables only that ingress.
-                        None => parts.openings = None,
-                    },
+                    Ingress::Tracked(Some(reply)) if paused => {
+                        let _ = reply.send(Err(ForwardError::PathUnavailable));
+                    }
+                    Ingress::Tracked(Some(reply)) => {
+                        spawn_tracked_forward(&parts.lease, &mut parts.workers, reply, &context);
+                    }
+                    // A closed tracked receiver disables only that ingress.
+                    Ingress::Tracked(None) => parts.openings = None,
                 }
             }
             result = parts.workers.join_next(), if !parts.workers.is_empty() => {
                 match result {
-                    Some(Ok((kind, outcome))) => {
-                        observe::emit(observe::session_line(
-                            observe::Product::Client,
-                            observe::RoutePath::from_kind(kind),
-                            observe::SessionOutcome::of_worker(&outcome),
-                        ));
-                        if matches!(outcome, Err(ForwardError::TaskFailure)) {
-                            let error = StartupError::Close {
-                                stage: "forward-serve",
-                            };
-                            parts.outcome = Some(error.clone());
-                            return Err(error);
+                    Some(Ok(finished)) => {
+                        if let Some((kind, outcome)) = parts.waiting.settle(finished) {
+                            observe::emit(observe::session_line(
+                                observe::Product::Client,
+                                observe::RoutePath::from_kind(kind),
+                                observe::SessionOutcome::of_worker(&outcome),
+                            ));
+                            if matches!(outcome, Err(ForwardError::TaskFailure)) {
+                                let error = StartupError::Close {
+                                    stage: "forward-serve",
+                                };
+                                parts.outcome = Some(error.clone());
+                                return Err(error);
+                            }
                         }
                     }
                     Some(Err(_)) => {
@@ -480,6 +367,7 @@ pub(super) async fn run_parts(
         if let Some(denied) = denied {
             denied.store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        parts.waiting.refuse(ForwardError::AccessDenied);
         refuse_openings(&mut parts.openings, ForwardError::AccessDenied);
         let error = StartupError::AccessDenied;
         parts.outcome = Some(error.clone());
@@ -494,14 +382,14 @@ pub(super) async fn close_parts(mut parts: ClientParts) -> Result<(), StartupErr
     // Tracked-open ingress and its queued replies end before the ordered close.
     parts.live.openings.take();
     parts.live.actions.take();
-    parts.live.waiting = None;
+    parts.live.waiting = Waiting::default();
     let mut first_error = parts.live.outcome.take();
     // Abort+join workers; every worker emits its line, the first fatal error
     // is kept; cancelled joins are self-induced shutdown.
     parts.live.workers.abort_all();
     while let Some(joined) = parts.live.workers.join_next().await {
         match joined {
-            Ok((kind, outcome)) => {
+            Ok(ingress::Finished { kind, outcome, .. }) => {
                 observe::emit(observe::session_line(
                     observe::Product::Client,
                     observe::RoutePath::from_kind(kind),
@@ -621,54 +509,6 @@ mod refuse_openings_tests {
             assert!(matches!(answered, Err(ForwardError::AccessDenied)));
         }
         assert!(opener.is_closed());
-    }
-}
-
-#[cfg(test)]
-mod accept_backoff_tests {
-    use super::{AcceptBackoff, PacedAccept};
-    use std::io::{Error, Result};
-    use std::time::Duration;
-    use tokio::time::{Instant, timeout};
-
-    /// The pause delays the next accept only, outlives a dropped waiter and ends
-    /// with a success.
-    #[tokio::test(start_paused = true)]
-    async fn a_failed_accept_paces_the_next_one_across_dropped_waiters() {
-        let mut accepts = PacedAccept::default();
-        let failed: Result<()> = Err(Error::other("no descriptors"));
-        let started = Instant::now();
-        assert!(accepts.settle(failed).is_none());
-        let early = timeout(Duration::from_millis(5), accepts.wait(async { Ok(()) })).await;
-        assert!(early.is_err(), "the accept waits for the pause");
-        accepts.wait(async { Ok(()) }).await.unwrap();
-        let paused = started.elapsed();
-        assert!(paused >= Duration::from_millis(10), "{paused:?}");
-        assert!(paused < Duration::from_millis(15), "{paused:?}");
-        assert_eq!(accepts.settle(Ok(7)), Some(7));
-        let resumed = Instant::now();
-        accepts.wait(async { Ok(()) }).await.unwrap();
-        assert_eq!(resumed.elapsed(), Duration::ZERO);
-    }
-
-    #[test]
-    fn failed_accepts_back_off_to_a_cap_and_success_resets() {
-        let mut backoff = AcceptBackoff::default();
-        let delays: Vec<Duration> = (0..12).map(|_| backoff.failed()).collect();
-        assert_eq!(delays[0], Duration::from_millis(10));
-        assert_eq!(delays[1], Duration::from_millis(20));
-        assert!(delays.windows(2).all(|pair| pair[0] <= pair[1]));
-        assert_eq!(delays[11], Duration::from_secs(1));
-        assert!(delays.iter().all(|delay| *delay <= Duration::from_secs(1)));
-        backoff.succeeded();
-        assert_eq!(backoff.failed(), Duration::from_millis(10));
-    }
-
-    #[test]
-    fn a_very_long_failure_run_never_overflows_or_exceeds_the_cap() {
-        let mut backoff = AcceptBackoff(u32::MAX);
-        assert_eq!(backoff.failed(), Duration::from_secs(1));
-        assert_eq!(backoff.failed(), Duration::from_secs(1));
     }
 }
 
