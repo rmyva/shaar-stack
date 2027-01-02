@@ -258,7 +258,12 @@ that anyone can reach.
   key and direction. A key that is removed or refused is refused at once and loses its link;
   a session that its removal kept keeps the link to the node until it ends. The relay bounds
   reservations, circuits, their time and their bytes. Both carry ciphertext between other
-  peers.
+  peers. The node answers no in-band question about itself or its links, keeps at most 256
+  sessions of keys it has sent nothing to, asks for a signed path where it only has the one
+  of a packet header, and its log lines name no configured address.
+- **Limit of the Yggdrasil protocol:** the message that reports a broken path is unsigned,
+  so a node of the mesh that repeats it can keep a good path marked as broken; a new lookup
+  is held to one a second.
 - **Remaining risk:** a party that stands between two ends and passes everything on in both
   directions is on the path and is not told apart. A flood from many addresses, or from
   behind the address of the owner's device, can keep new devices out while it lasts; links

@@ -176,6 +176,8 @@ async fn sessions_of_keys_a_node_never_wrote_to_are_bounded() {
     // A few at a time: each lot is read before newer strangers take its places.
     for lot in strangers.chunks(32) {
         deliver(lot, victim.local_addr(), &mut at_victim).await;
+        // The friend stays in use, so that only the bound could take its session away.
+        deliver(&victim_alone, friend.local_addr(), &mut at_friend).await;
     }
 
     let sessions = victim.get_sessions().await;
