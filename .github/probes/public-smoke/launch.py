@@ -97,7 +97,7 @@ def make_plan(repo, ref, sha, gh):
         raise Refusal("no green ordinary CI run for this SHA: the smoke runs only on an exact green SHA")
     digest = contract_digest(repo, sha, gh)
     return {"repo": repo, "ref": ref, "sha": sha, "contract_sha256": digest,
-            "inputs": {"source_revision": sha, "public_smoke": "true", "public_smoke_contract_sha256": digest}}
+            "inputs": {"source_revision": sha, "mode": "public_smoke", "public_smoke_contract_sha256": digest}}
 
 
 def dispatch(plan, gh):

@@ -30,8 +30,7 @@ def runnable():
 
 def env(digest, **changes):
     base = {"GITHUB_EVENT_NAME": "workflow_dispatch", "SOURCE_REVISION": "a" * 40, "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_RUN_ID": "123456789", "DIRECT_FEEDBACK": "false", "PREFLIGHT": "false", "MATRIX": "false",
-            "PUBLIC_SMOKE": "true", "CONTRACT_SHA256": digest}
+            "GITHUB_RUN_ID": "123456789", "MODE": "public_smoke", "CONTRACT_SHA256": digest}
     base.update(changes)
     return {key: value for key, value in base.items() if value is not None}
 
@@ -228,14 +227,12 @@ class DispatchTests(unittest.TestCase):
             "empty sha": env(digest, SOURCE_REVISION=""),
             "rerun attempt": env(digest, GITHUB_RUN_ATTEMPT="2"),
             "non decimal run id": env(digest, GITHUB_RUN_ID="12ab"),
-            "feedback mode": env(digest, DIRECT_FEEDBACK="true"),
-            "preflight mode": env(digest, PREFLIGHT="true"),
-            "matrix mode": env(digest, MATRIX="true"),
-            "smoke not requested": env(digest, PUBLIC_SMOKE="false"),
+            "feedback mode": env(digest, MODE="direct_feedback"),
+            "smoke not requested": env(digest, MODE="lock"),
             "missing digest": env(digest, CONTRACT_SHA256=""),
             "upper digest": env(digest, CONTRACT_SHA256=digest.upper()),
             "wrong digest": env(digest, CONTRACT_SHA256="0" * 64),
-            "missing variable": env(digest, MATRIX=None),
+            "missing variable": env(digest, MODE=None),
         }
         for name, request in cases.items():
             with self.subTest(name), self.assertRaises(CONTRACT.ContractError):
@@ -306,23 +303,30 @@ class WorkflowTests(unittest.TestCase):
         return {m[1]: cls.text[m.end():starts[i + 1].start() if i + 1 < len(starts) else len(cls.text)]
                 for i, m in enumerate(starts) if m.start() > start}
 
-    def test_input_is_default_off_and_exclusive(self):
-        block = self.text.split("public_smoke:", 1)[1].split("permissions:", 1)[0]
-        self.assertIn("default: false", block.split("public_smoke_contract_sha256", 1)[0])
+    def test_input_is_a_choice_defaulting_to_lock(self):
+        header = self.text.split("\npermissions:", 1)[0]
+        block = self.text.split("      mode:\n", 1)[1].split("      controlled_network_group:", 1)[0]
+        self.assertIn("        type: choice\n", block)
+        self.assertIn("        default: lock\n", block)
+        self.assertIn("          - public_smoke\n", block)
+        for old in ("direct_feedback:", "controlled_network_preflight:", "controlled_network_matrix:",
+                    "public_smoke:", "resource_measurement:"):
+            self.assertNotIn("      " + old, header)
         jobs = self.jobs()
         for name in ("resolve", "direct-feedback"):
-            self.assertIn("!inputs.public_smoke", jobs[name], name)
+            self.assertNotIn("public_smoke", jobs[name].split("steps:", 1)[0], name)
         for name in ("public-smoke-plan", "public-smoke-build", "public-smoke-server", "public-smoke-client"):
-            self.assertIn("inputs.public_smoke", jobs[name], name)
+            self.assertIn("if: ${{ inputs.mode == 'public_smoke' }}", jobs[name], name)
 
-    def test_plan_validates_the_revision_before_checkout_and_everything_else(self):
+    def test_plan_validates_the_dispatch_before_checkout_and_everything_else(self):
         plan = self.jobs()["public-smoke-plan"]
         first = plan.index("Validate the exact dispatch inputs")
         self.assertLess(first, plan.index("actions/checkout"))
         self.assertLess(plan.index("actions/checkout"), plan.index("run.py validate"))
-        self.assertIn('re.fullmatch(r"[0-9a-f]{40}"', plan)
-        self.assertIn('GITHUB_RUN_ATTEMPT', plan)
-        self.assertIn("python -I -m unittest", plan)
+        self.assertIn('re.fullmatch(r"[0-9a-f]{64}"', plan)
+        self.assertIn("GITHUB_RUN_ATTEMPT", plan)
+        self.assertIn("workspace.py counted python -I -m unittest", plan)
+        self.assertIn("MODE: ${{ inputs.mode }}", plan)
 
     def test_jobs_are_bounded_unprivileged_and_secret_free(self):
         jobs = self.jobs()
@@ -375,7 +379,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_no_dispatch_runs_without_the_input(self):
         for name in ("public-smoke-plan", "public-smoke-build"):
-            self.assertIn("if: ${{ inputs.public_smoke", self.jobs()[name])
+            self.assertIn("if: ${{ inputs.mode == 'public_smoke' }}", self.jobs()[name])
 
 
 class ObservabilityTests(unittest.TestCase):

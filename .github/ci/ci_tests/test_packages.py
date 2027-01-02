@@ -159,16 +159,18 @@ class BackendGateWiringTests(unittest.TestCase):
                 self.assertIn(step, bridge)
                 self.assertGreater(bridge.index(step), production)
 
-    def test_public_smoke_build_binds_the_revision_guard_to_the_workflow_input(self):
-        # The gate fixture injects SOURCE_REVISION into the environment, so only the actual step env
-        # binding in the workflow proves the guard receives the reviewed input before checkout.
-        job = self.LOCK.split("\n  public-smoke-build:\n", 1)[1].split("\n  public-smoke-server:\n", 1)[0]
-        validation = job.index("Validate the reviewed source revision before checkout")
-        checkout = job.index("uses: actions/checkout@")
-        self.assertLess(validation, checkout)
-        step = job[validation:checkout]
+    def test_shared_revision_validation_binds_the_workflow_input_before_any_checkout(self):
+        # The validation job runs before every checkout, so its step must bind the reviewed input
+        # and reject any revision that is not an exact 40-hex SHA.
+        job = self.LOCK.split("\n  validate:\n", 1)[1].split("\n  resolve:\n", 1)[0]
+        step = job[job.index("Validate the reviewed source revision before checkout"):]
         self.assertIn("env:\n          SOURCE_REVISION: ${{ inputs.source_revision }}\n", step)
         self.assertIn("[[ $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]", step)
+        self.assertNotIn("actions/checkout@", job)
+        build = self.LOCK.split("\n  public-smoke-build:\n", 1)[1].split("\n  public-smoke-server:\n", 1)[0]
+        self.assertIn("needs: [validate, public-smoke-plan]", build)
+        self.assertLess(build.index("needs: [validate, public-smoke-plan]"), build.index("steps:"))
+        self.assertNotIn("Validate the reviewed source revision before checkout", build)
 
     def test_revision_guard_jobs_bind_source_revision_at_the_job_level_before_steps(self):
         # The guard scripts read os.environ["SOURCE_REVISION"], so each job must bind the reviewed

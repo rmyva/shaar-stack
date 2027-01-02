@@ -417,8 +417,7 @@ class EvidenceTests(unittest.TestCase):
     def test_committed_contract_blocks_the_entrypoint_until_approved(self):
         contract, digest = CONTRACT.load_contract()
         request = {"GITHUB_EVENT_NAME": "workflow_dispatch", "SOURCE_REVISION": "a" * 40, "GITHUB_RUN_ATTEMPT": "1",
-                   "GITHUB_RUN_ID": "1", "DIRECT_FEEDBACK": "false", "PREFLIGHT": "false", "MATRIX": "false",
-                   "PUBLIC_SMOKE": "true", "CONTRACT_SHA256": digest}
+                   "GITHUB_RUN_ID": "1", "MODE": "public_smoke", "CONTRACT_SHA256": digest}
         if CONTRACT.blockers(contract):
             with self.assertRaises(CONTRACT.Blocked):
                 RUN.run_validate(env=request)

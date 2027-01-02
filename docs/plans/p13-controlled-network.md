@@ -147,8 +147,9 @@ fallback), 6 (allowlist denial). Non-goals: new networks, real devices, throughp
 public peers, RFC 1918 or device LANs, NAT types other than the two below, product
 changes. Written and syntax-checked here; the execution records below say what ran.
 
-**Dispatch groups.** `workflow_dispatch` takes `controlled_network_group` (a closed
-choice `base`, `nat`, `faults`, default `base`) and passes it to `phase.py --group`.
+**Dispatch groups.** `workflow_dispatch` takes the `controlled_network_matrix` value
+of the `mode` input and `controlled_network_group` (a closed choice `base`, `nat`,
+`faults`, default `base`) and passes the group to `phase.py --group`.
 Every group runs its cases, then the same three cleanup controls, inside the same 20
 minute phase; the 28 cases together would not fit, so a dispatch never runs more than
 one group. Forwarded-traffic allocation per group: `base` 56 MiB (12 cases and two live

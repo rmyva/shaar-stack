@@ -83,7 +83,7 @@ class PlanTests(unittest.TestCase):
         fake = FakeGh()
         plan = LAUNCH.make_plan(REPO, REF, None, fake)
         digest = hashlib.sha256(contract_bytes()).hexdigest()
-        self.assertEqual(plan["inputs"], {"source_revision": SHA_A, "public_smoke": "true",
+        self.assertEqual(plan["inputs"], {"source_revision": SHA_A, "mode": "public_smoke",
                                           "public_smoke_contract_sha256": digest})
         self.assertEqual(LAUNCH.make_plan(REPO, REF, SHA_A, FakeGh())["sha"], SHA_A)
         self.assertEqual(fake.count("workflow run"), 0, "planning never dispatches")
@@ -125,7 +125,7 @@ class DispatchTests(unittest.TestCase):
         fake.calls.clear()
         LAUNCH.dispatch(plan, fake)
         self.assertEqual(fake.calls, [["workflow", "run", "sdk-lock.yml", "--repo", REPO, "--ref", REF,
-                                       "-f", f"source_revision={SHA_A}", "-f", "public_smoke=true",
+                                       "-f", f"source_revision={SHA_A}", "-f", "mode=public_smoke",
                                        "-f", f"public_smoke_contract_sha256={plan['contract_sha256']}"]])
 
     def test_find_run_needs_exactly_one_fresh_run_on_the_sha(self):

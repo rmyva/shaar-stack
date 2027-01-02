@@ -257,9 +257,3 @@ def validate_metadata(before, after, nroot: Path, broot: Path):
     if _node_signature(before, mapping) != _node_signature(after, {}):
         raise ValueError("resolved dependency edges or features changed")
     return {"source_identity": True, "version": True, "edges": True, "features": True}
-
-
-def validate_graph(lock_before, lock_after, metadata_before, metadata_after, nroot: Path, broot: Path):
-    receipt = validate_lock(lock_before, lock_after)
-    receipt.update(validate_metadata(metadata_before, metadata_after, nroot, broot))
-    return receipt

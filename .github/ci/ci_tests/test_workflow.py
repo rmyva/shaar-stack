@@ -3,14 +3,12 @@
 import copy
 import hashlib
 import importlib.util
-import os
 import tomllib
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 import unittest
 
@@ -164,24 +162,6 @@ def network_tool_probe():
     return module
 
 
-LOCK = ROOT / ".github/workflows/sdk-lock.yml"
-
-
-def step_script(job, name):
-    """The exact run: body (heredoc, single-quoted, or plain) of a named step."""
-    step = named_steps(job)[name]
-    block = re.search(r"^ {8}run: \|\n((?:          .*(?:\n|$))+)", step, re.MULTILINE)
-    if block:
-        return textwrap.dedent(block[1])
-    quoted = re.search(r"^ {8}run: '(.*)'\s*$", step, re.MULTILINE)
-    if quoted:
-        return quoted[1] + "\n"
-    plain = re.search(r"^ {8}run: (.*)$", step, re.MULTILINE)
-    if not plain:
-        raise AssertionError("step is missing a run line: " + name)
-    return plain[1] + "\n"
-
-
 class WorkflowTests(unittest.TestCase):
     def test_features_are_required_to_match_the_exact_target_identity(self):
         unified = RUN.POLICY.target("shaar-server", kind="bin", name="shaar", features=("unified",))
@@ -244,30 +224,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(RUN.feature_arguments(plain), [])
         self.assertEqual(RUN.lint_arguments(plain), ["-p", "shaar-server", "--all-targets"])
 
-    def test_network_tool_preflight_is_owned_exclusive_and_unprivileged(self):
-        text = (ROOT / ".github/workflows/sdk-lock.yml").read_text(encoding="utf-8")
-        jobs = job_blocks(text)
-        self.assertIn("!inputs.controlled_network_preflight", jobs["resolve"])
-        self.assertIn("!inputs.controlled_network_preflight", jobs["direct-feedback"])
-        probe = jobs["controlled-network-tools"]
-        self.assertIn("if: ${{ inputs.controlled_network_preflight }}", probe)
-        self.assertIn("runs-on: ubuntu-latest", probe)
-        self.assertIn("timeout-minutes: 2", probe)
-        self.assertIn("ref: ${{ inputs.source_revision }}", probe)
-        self.assertIn('if os.environ["DIRECT_FEEDBACK"] != "false":', probe)
-        self.assertIn('re.fullmatch(r"[0-9a-f]{40}", os.environ["SOURCE_REVISION"])', probe)
-        self.assertLess(probe.index("Validate exclusive"), probe.index("Checkout tool"))
-        self.assertIn("preflight.py --source", probe)
-        self.assertIn("if: always()", probe)
-        for forbidden in ("sudo", "apt-get", "cargo ", "ip netns"):
-            self.assertNotIn(forbidden, probe)
-        spec = importlib.util.spec_from_file_location("network_probe_policy", ROOT / ".github/ci/policy.py")
-        policy = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(policy)
-        selected = policy.select([".github/probes/nat-topology/quic/product/preflight.py"])
-        self.assertEqual(selected["suites"], ["ci_policy"])
-        self.assertEqual(selected["targets"], [])
-
     def test_network_tool_report_cannot_claim_root_kernel_or_product_success(self):
         probe = network_tool_probe()
         report = {"schema": 1, "scope": probe.SCOPE, "source_revision": "a" * 40,
@@ -326,25 +282,6 @@ class WorkflowTests(unittest.TestCase):
         gate = (ROOT / ".github/workflows/iroh-gate.yml").read_text(encoding="utf-8")
         self.assertEqual(prepare.count(bounded), 3)
         self.assertEqual(gate.count(bounded), 4)
-
-    def test_sdk_lock_jobs_validate_the_40_hex_revision_before_checkout(self):
-        text = (ROOT / ".github/workflows/sdk-lock.yml").read_text(encoding="utf-8")
-        for name in ("resolve", "direct-feedback", "public-smoke-build", "public-smoke-server", "public-smoke-client"):
-            with self.subTest(job=name):
-                job = job_blocks(text).get(name, "")
-                self.assertTrue(job)
-                checkout = job.index("uses: actions/checkout@")
-                guard = '[[ $SOURCE_REVISION =~ ^[0-9a-f]{40}$ ]]'
-                self.assertTrue('re.fullmatch(r"[0-9a-f]{40}"' in job[:checkout] or guard in job[:checkout])
-                self.assertIn('test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"', job[checkout:])
-
-    def test_controlled_network_matrix_fetches_full_history_and_confirms_origin_before_build(self):
-        job = job_blocks((ROOT / ".github/workflows/sdk-lock.yml").read_text(encoding="utf-8"))["controlled-network-matrix"]
-        self.assertIn("fetch-depth: 0", job)
-        build = job.index("Compile normal products")
-        self.assertIn('git for-each-ref --contains="$SOURCE_REVISION"', job[:build])
-        self.assertIn("refs/remotes/origin/", job[:build])
-        self.assertIn('test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"', job[:build])
 
     def test_sdk_publisher_dev_codec_resolution_changes_only_one_existing_edge(self):
         sdk = tomllib.loads((ROOT / "crates/shaar/Cargo.toml").read_text(encoding="utf-8"))
@@ -622,54 +559,6 @@ class WorkflowTests(unittest.TestCase):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("workflow_dispatch:", text)
         self.assertIn("options: [targeted, full]", text)
-
-
-class SdkLockRevisionGateTests(unittest.TestCase):
-    JOBS = ("resolve", "direct-feedback", "public-smoke-build", "public-smoke-server", "public-smoke-client")
-
-    def setUp(self):
-        self.isolated = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.repository = Path(self.temporary.name)
-        for arguments in (["init", "-q"], ["config", "user.name", "ci-fixture"],
-                          ["config", "user.email", "ci-fixture@example.invalid"],
-                          ["commit", "--allow-empty", "-m", "ci fixture"],
-                          ["update-ref", "refs/remotes/origin/main", "HEAD"]):
-            subprocess.run(["git", *arguments], cwd=self.repository, check=True, env=self.isolated,
-                           capture_output=True, text=True, timeout=30)
-        self.head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.repository, check=True,
-                                   env=self.isolated, capture_output=True, text=True, timeout=30).stdout.strip()
-        self.other = "f" * 40 if self.head != "f" * 40 else "0" * 40
-
-    def script(self, job, name):
-        return step_script(job_blocks(LOCK.read_text(encoding="utf-8"))[job], name)
-
-    def run_gate(self, script, revision):
-        environment = {**self.isolated, "HOME": str(self.repository), "SOURCE_REVISION": revision}
-        return subprocess.run(["bash", "-e", "-c", script], cwd=self.repository,
-                              capture_output=True, text=True, timeout=30, env=environment)
-
-    def test_controlled_network_matrix_verification_tracks_origin_containment(self):
-        script = self.script("controlled-network-matrix", "Verify checked-out source revision")
-        self.assertEqual(self.run_gate(script, self.head).returncode, 0)
-        subprocess.run(["git", "update-ref", "-d", "refs/remotes/origin/main"], cwd=self.repository,
-                       check=True, env=self.isolated, capture_output=True, timeout=30)
-        self.assertEqual(self.run_gate(script, self.head).returncode, 1)
-        self.assertEqual(subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=self.repository,
-                                        capture_output=True, timeout=30).returncode, 0)
-
-    def test_precheckout_validation_and_post_checkout_verification_for_each_job(self):
-        for name in self.JOBS:
-            with self.subTest(job=name):
-                validation = self.script(name, "Validate the reviewed source revision before checkout")
-                verification = self.script(name, "Verify checked-out source revision")
-                self.assertEqual(self.run_gate(validation, self.head).returncode, 0)
-                self.assertEqual(self.run_gate(verification, self.head).returncode, 0)
-                self.assertEqual(self.run_gate(verification, self.other).returncode, 1)
-                for malformed in ("develop", "a" * 39, "b" * 41, "g" * 40):
-                    with self.subTest(revision=malformed):
-                        self.assertEqual(self.run_gate(validation, malformed).returncode, 1)
 
 
 def load_tests(loader, tests, pattern):

@@ -485,9 +485,9 @@ tests, `measure_resource_budget_direct` (legacy direct config) and
 `measure_resource_budget_composed` (standby over the owned relay, Mainline fixture
 and Yggdrasil transit, reusing the P13 composed fixtures), plus `/proc` sampling and
 traffic helpers with their own unit tests. They run only through
-`.github/ci/run.py resource-build` / `resource-run`, selected by the default-off
-`resource_measurement` input of `.github/workflows/sdk-lock.yml` (exclusive with the
-other modes; ubuntu only; unprivileged, no public network, no lock generation). Hard
+`.github/ci/run.py resource-build` / `resource-run`, selected by the
+`resource_measurement` value of the `mode` input of `.github/workflows/sdk-lock.yml`
+(one mode per dispatch; ubuntu only; unprivileged, no public network, no lock generation). Hard
 caps: 300 s and 540 s test deadlines, 16 minute step timeout, 64 MiB bulk, 96 MiB
 stall cap, loopback addresses only. Each case writes `<mode>.json`; the job fails if
 any row violates its budget or a report is empty, and uploads `target/ci-resources/`. Two dispatches ran at source 3be11f9; their status is recorded at the section top.
