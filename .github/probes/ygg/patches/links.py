@@ -3,7 +3,7 @@
 """Exact lifecycle hunks for crates/yggdrasil/src/links.rs (leaf 53.2)."""
 
 ORIGINAL_SHA256 = "23d9d8f8418c853a9acb54d6ac71e5ac04fe21702beef11b27b8ca6fd1a55624"
-PATCHED_SHA256 = "a07a6e632b363cf0132476c4bf83bf79923fc4dcb00f2532afa2e7e68e7622c4"
+PATCHED_SHA256 = "499682bfcf78cf65aa43b582d144861cdff91c1b8a87a6db914e0bdd4776c74a"
 
 HUNKS = (
     # Hunk 1: old = lines 12..12
@@ -670,6 +670,26 @@ async fn handle_handshake(
 ''',
         b'''        drop(handshake);
         // Asked again once the link can be revoked: the key may have been removed meanwhile.
+''',
+    ),
+)
+
+# A configured peer address can hold a password: the log names the peer's address instead.
+HUNKS += (
+    (
+        b'''tracing::warn!("{} from {}", err_msg, uri);''',
+        b'''tracing::warn!("{} from {:?}", err_msg, peer_ip);''',
+    ),
+    (
+        b'''tracing::debug!("TLS certificate pubkey verified for {}", uri);''',
+        b'''tracing::debug!("TLS certificate pubkey verified for {:?}", peer_ip);''',
+    ),
+    (
+        b'''                    "Peer {} TLS cert does not contain ed25519 key, skipping TLS verification",
+                    uri
+''',
+        b'''                    "Peer {:?} TLS cert does not contain ed25519 key, skipping TLS verification",
+                    peer_ip
 ''',
     ),
 )

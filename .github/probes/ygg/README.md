@@ -32,7 +32,7 @@ preparation run fails closed.
 
 ## Lifecycle patch (leaf 53.2)
 
-`lifecycle_patch.py` and `patches/{core,links,proto,ironwood_core,ironwood_encrypted,ironwood_session}.py` apply
+`lifecycle_patch.py` and `patches/{core,links,proto}.py` with `patches/ironwood/{core,encrypted,pathfinder,router,session}.py` apply
 the reviewed lifecycle corrections to `crates/yggdrasil/src/{core,links,proto}.rs`
 and to `crates/ironwood/src/encrypted/mod.rs` (leaf 53.2b) and `session.rs`
 (OWN-LIMITS-4: a repeated session request carries the time of the repeat; STANDBY-FIRST:

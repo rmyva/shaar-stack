@@ -9,6 +9,7 @@ use super::{YggConfig, YggError, YggTransport};
 use crate::LinksUp;
 use crate::phases::Phase;
 
+mod core_bounds;
 mod first_flight;
 mod gate;
 mod limits;

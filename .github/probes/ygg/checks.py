@@ -113,7 +113,18 @@ class YggPreparationChecks(unittest.TestCase):
             self.assertEqual(receipt["prepared_files"][name], manifest[name])
         self.assertNotEqual(patched["crates/yggdrasil/src/core.rs"], files["crates/yggdrasil/src/core.rs"])
         self.assertEqual(patched["LICENSE"], files["LICENSE"])
-        self.assertEqual(patched["crates/ironwood/src/router.rs"], files["crates/ironwood/src/router.rs"])
+        self.assertEqual(patched["crates/ironwood/src/wire.rs"], files["crates/ironwood/src/wire.rs"])
+
+    def test_no_log_call_formats_a_configured_address(self):
+        # A peer or listener address may carry a password.
+        files, _ = prepare.archive_files(ARCHIVE)
+        patched = lifecycle_patch.apply(files)
+        for name in ("crates/yggdrasil/src/core.rs", "crates/yggdrasil/src/links.rs"):
+            text = patched[name].decode("utf-8")
+            self.assertNotIn("Failed to listen on", text)
+            for call in re.finditer(r"tracing::\w+!\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", text):
+                with self.subTest(file=name, call=call.group(0)[:80]):
+                    self.assertIsNone(re.search(r"\b(uri|uri_str)\b", call.group(0)))
 
     def test_tampered_archive_is_rejected(self):
         data = ARCHIVE.read_bytes()
