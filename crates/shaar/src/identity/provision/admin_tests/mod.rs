@@ -408,18 +408,18 @@ async fn writing_replaces_the_file_atomically_and_keeps_one_backup() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(format!("edit-{}.ktav", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    write_replacing(&path, "one\n".to_owned(), true)
+    let _ = write_replacing(&path, "one\n".to_owned(), true)
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\n");
     let backup = dir.join(format!("edit-{}.ktav.bak", std::process::id()));
     assert!(!backup.exists(), "nothing to back up on the first write");
-    write_replacing(&path, "two\n".to_owned(), true)
+    let _ = write_replacing(&path, "two\n".to_owned(), true)
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), "one\n");
-    write_replacing(&path, "three\n".to_owned(), false)
+    let _ = write_replacing(&path, "three\n".to_owned(), false)
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), "one\n");

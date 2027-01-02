@@ -59,9 +59,17 @@ use std::path::Path;
 
 use super::error::IdentityError;
 
+mod replace;
 pub(super) mod seal;
 pub(super) mod share;
 pub(super) mod text;
+
+pub use replace::write_replacing;
+#[cfg(all(test, unix))]
+pub(super) use replace::write_replacing_with;
+
+/// Applies the owner and group of the file being replaced to a newly created file.
+pub(super) type OwnerStep = fn(&File, &std::fs::Metadata) -> std::io::Result<()>;
 
 /// Loads an existing key file, applying all open-handle checks.
 ///
@@ -216,15 +224,6 @@ pub(super) struct StagedClaim {
     committed: bool,
 }
 
-/// The file a replacement of `path` acts on: the key file itself, or, for a symbolic link, the
-/// link's target (followed once, so the link stays and no staged file lies beside the link).
-fn replacement_target(path: &Path) -> Result<std::path::PathBuf, IdentityError> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Ok(std::fs::canonicalize(path)?),
-        _ => Ok(path.to_path_buf()),
-    }
-}
-
 fn staged_beside(target: &Path) -> Result<std::path::PathBuf, IdentityError> {
     let mut name = target
         .file_name()
@@ -238,16 +237,26 @@ fn staged_beside(target: &Path) -> Result<std::path::PathBuf, IdentityError> {
 /// beside the target of a symbolic link. Best effort: the key file's own path when it cannot be
 /// resolved.
 pub(super) fn staged_path(path: &Path) -> std::path::PathBuf {
-    let target = replacement_target(path).unwrap_or_else(|_| path.to_path_buf());
+    let target = replace::replacement_target(path).unwrap_or_else(|_| path.to_path_buf());
     staged_beside(&target).unwrap_or(target)
 }
 
 /// Claims the staged file of the key file `path` (an owner-only new file). A key file that is a
 /// symbolic link is followed once, here: the staged file lies beside the link's target and the
 /// replacement changes the target, so the link stays. The claim keeps the resolved target, and
-/// the key commands read and replace that one path.
+/// the key commands read and replace that one path. On Unix the staged file takes the owner and
+/// group of the existing key file; when they cannot be kept, the claim is refused and the old
+/// key file stays untouched.
 pub(super) fn claim_staged(path: &Path) -> Result<StagedClaim, IdentityError> {
-    let target = replacement_target(path)?;
+    claim_staged_with(path, replace::keep_owner)
+}
+
+/// Like [`claim_staged`], with the step that applies the owner and group of the old key file.
+pub(super) fn claim_staged_with(
+    path: &Path,
+    keep: OwnerStep,
+) -> Result<StagedClaim, IdentityError> {
+    let target = replace::replacement_target(path)?;
     // WIN-KEY-TESTS-1: a read-only target can never take the replacement rename, so the
     // change is refused BEFORE the staged file exists; the read-only attribute itself is
     // never cleared here.
@@ -259,6 +268,14 @@ pub(super) fn claim_staged(path: &Path) -> Result<StagedClaim, IdentityError> {
     }
     let staged = staged_beside(&target)?;
     let file = open_private_new(&staged)?;
+    #[cfg(unix)]
+    if let Err(error) = replace::keep_target_owner(&file, &target, keep) {
+        drop(file);
+        let _ = std::fs::remove_file(&staged);
+        return Err(error.into());
+    }
+    #[cfg(not(unix))]
+    let _ = keep;
     Ok(StagedClaim {
         path: staged,
         target,
