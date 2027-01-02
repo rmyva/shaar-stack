@@ -12,6 +12,7 @@ use tokio::time::timeout;
 use crate::Identity;
 use crate::config::{Fallback, PublishAddress};
 use crate::network::ServiceStream;
+use crate::startup::facade::tests::Flake959Guard;
 use crate::startup::facade::tests::direct::{WAIT, exchange};
 use crate::startup::facade::{
     AllowList, Client, KeyAccess, ListenerState, Network, NetworkSpec, PeerKey, RelayService,
@@ -117,6 +118,12 @@ async fn stays(watch: &LinkWatch, seen: LinksUp, what: &str) {
 fn seed(tag: u8) -> [u8; 32] {
     let mut seed = [tag; 32];
     seed[..4].copy_from_slice(b"live");
+    seed
+}
+
+fn empty_start_seed(prefix: &[u8; 4], tag: u8) -> [u8; 32] {
+    let mut seed = [tag; 32];
+    seed[..4].copy_from_slice(prefix);
     seed
 }
 
@@ -264,4 +271,67 @@ async fn the_relay_of_a_server_serves_an_added_key_and_cuts_a_removed_one() {
     task.abort();
     let _ = task.await;
     node.stop().await;
+}
+
+#[tokio::test]
+async fn a_server_with_an_empty_live_list_starts_its_node_and_relay_and_admits_after_allow_key() {
+    let mut guard = Flake959Guard::new("loopback_setup", || "empty live list".to_owned());
+    timeout(
+        WAIT * 3,
+        Box::pin(async {
+            let added = empty_start_seed(b"emnd", 0x51);
+            let relay_client = empty_start_seed(b"emrl", 0x52);
+            let relay = RelayService::new(Identity::generate(), loopback());
+            guard.mark("server_start");
+            let node = Node::start(&[], None, Some(relay)).await;
+            let control = node.server.control();
+            let states = control.node();
+            assert_eq!(states.borrow().yggdrasil, ListenerState::Listening);
+            assert_eq!(states.borrow().relay, ListenerState::Listening);
+            let status = node.server.relay().expect("the relay listens").clone();
+            let relay_addr = RelayAddr::new(status.id.parse().unwrap(), status.address).unwrap();
+
+            let (stranger_node, stranger_watch) = node.device(added).await;
+            stays(
+                &stranger_watch,
+                LinksUp::default(),
+                "an empty node admits nobody",
+            )
+            .await;
+            let relay_identity = Identity::from_seed(relay_client);
+            let (stranger_carrier, task) = carrier(&relay_identity).await;
+            let refused = timeout(WAIT, stranger_carrier.reserve(relay_addr))
+                .await
+                .unwrap();
+            assert!(refused.is_err(), "an empty relay admits nobody");
+            assert!(
+                stranger_carrier.local_addr().await.is_ok(),
+                "the relay refused, not a dead carrier"
+            );
+            task.abort();
+            let _ = task.await;
+
+            control.allow_key(key(added)).unwrap();
+            control.allow_key(key(relay_client)).unwrap();
+            assert!(status.serves(key(added)) && status.serves(key(relay_client)));
+            guard.mark("after_allow_key");
+            links(&stranger_watch).await;
+            let (contact_carrier, task) = carrier(&relay_identity).await;
+            timeout(WAIT, contact_carrier.reserve(relay_addr))
+                .await
+                .unwrap()
+                .expect("an added key gets a place on the relay");
+            task.abort();
+            let _ = task.await;
+
+            drop(stranger_watch);
+            stranger_node.close().await.unwrap();
+            guard.mark("shutdown");
+            node.stop().await;
+            assert_eq!(states.borrow().yggdrasil, ListenerState::Ended);
+            assert_eq!(states.borrow().relay, ListenerState::Ended);
+        }),
+    )
+    .await
+    .expect("the empty-list Server case finishes");
 }

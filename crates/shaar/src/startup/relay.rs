@@ -107,6 +107,14 @@ impl RelayLimits {
     }
 }
 
+/// Whether the keys must be nonempty: a fixed list must name someone, a live table may start
+/// empty and admit nobody until a key is added.
+#[derive(Clone, Copy)]
+enum KeyCheck {
+    Fixed,
+    Live,
+}
+
 /// Why a relay cannot serve as it is set up.
 enum Unfit {
     Unspecified,
@@ -166,19 +174,35 @@ impl RelayService {
         defaults: &[PeerKey],
     ) -> Result<Option<Self>, SdkError> {
         match config.network().and_then(|network| network.own_relay()) {
-            Some(settings) => Box::pin(Self::load(settings, Some(server), defaults))
-                .await
-                .map(Some),
+            // The Server follows its list as it changes, so that may be empty here.
+            Some(settings) => Box::pin(Self::load_as(
+                settings,
+                Some(server),
+                defaults,
+                KeyCheck::Live,
+            ))
+            .await
+            .map(Some),
             None => Ok(None),
         }
     }
 
-    /// [`Self::from_config`] over the settings alone; without `server`, whose key file can be
-    /// encrypted, that one collision is left to the start.
+    /// The check of the settings alone, as the command line makes it: its list is fixed at the
+    /// start, so it must name someone. Without `server`, whose key file can be encrypted, that
+    /// one collision is left to the start.
     pub(crate) async fn load(
         settings: &OwnRelayNetwork,
         server: Option<PeerKey>,
         defaults: &[PeerKey],
+    ) -> Result<Self, SdkError> {
+        Self::load_as(settings, server, defaults, KeyCheck::Fixed).await
+    }
+
+    async fn load_as(
+        settings: &OwnRelayNetwork,
+        server: Option<PeerKey>,
+        defaults: &[PeerKey],
+        mode: KeyCheck,
     ) -> Result<Self, SdkError> {
         let refused = |field, kind| SdkError::Config(ConfigError::validation(field, kind));
         let unusable = || refused(KEY_FILE, ValidationKind::RawRelayKeyRequired);
@@ -193,7 +217,7 @@ impl RelayService {
             service.limits = service.limits.with_max_reservations(max);
         }
         service
-            .check(server, defaults)
+            .check(server, defaults, mode)
             .map_err(|unfit| match unfit {
                 Unfit::Unspecified | Unfit::Multicast => {
                     refused(LISTEN, ValidationKind::InvalidAddress)
@@ -212,23 +236,43 @@ impl RelayService {
     }
 
     pub(super) fn validate(&self, server: PeerKey, defaults: &[PeerKey]) -> Result<(), SdkError> {
-        self.check(Some(server), defaults).map_err(SdkError::from)
+        self.check(Some(server), defaults, KeyCheck::Live)
+            .map_err(SdkError::from)
     }
 
-    fn check(&self, server: Option<PeerKey>, defaults: &[PeerKey]) -> Result<(), Unfit> {
+    fn check(
+        &self,
+        server: Option<PeerKey>,
+        defaults: &[PeerKey],
+        mode: KeyCheck,
+    ) -> Result<(), Unfit> {
         if self.bind.ip().is_unspecified() {
             return Err(Unfit::Unspecified);
         }
         if self.bind.ip().is_multicast() {
             return Err(Unfit::Multicast);
         }
-        let selected = self.keys.as_deref().unwrap_or(defaults);
-        if selected.is_empty() {
-            return Err(Unfit::NoKeys);
-        }
-        let own = PeerKey::of(&self.identity);
-        if server == Some(own) || selected.contains(&own) {
-            return Err(Unfit::Identity);
+        match mode {
+            KeyCheck::Fixed => {
+                let selected = self.keys.as_deref().unwrap_or(defaults);
+                if selected.is_empty() {
+                    return Err(Unfit::NoKeys);
+                }
+                let own = PeerKey::of(&self.identity);
+                if server == Some(own) || selected.contains(&own) {
+                    return Err(Unfit::Identity);
+                }
+            }
+            KeyCheck::Live => {
+                if self.keys.as_deref().is_some_and(<[PeerKey]>::is_empty) {
+                    return Err(Unfit::NoKeys);
+                }
+                let selected = self.keys.as_deref().unwrap_or(defaults);
+                let own = PeerKey::of(&self.identity);
+                if server == Some(own) || selected.contains(&own) {
+                    return Err(Unfit::Identity);
+                }
+            }
         }
         Ok(())
     }
@@ -239,7 +283,15 @@ impl RelayService {
         live: Option<&Allowlist>,
         board: NodeBoard,
     ) -> Result<Option<Relay>, SdkError> {
-        self.check(None, defaults)?;
+        self.check(
+            None,
+            defaults,
+            if live.is_some() {
+                KeyCheck::Live
+            } else {
+                KeyCheck::Fixed
+            },
+        )?;
         let own = PeerKey::of(&self.identity);
         let allowed = match (&self.keys, live) {
             (None, Some(live)) => {
@@ -474,5 +526,44 @@ mod tests {
             ["shaar-server: relay listener outcome=ended"]
         );
         assert_eq!(node.borrow().relay, crate::ListenerState::Ended);
+    }
+
+    fn relay_for_tests() -> RelayService {
+        RelayService::new(
+            Identity::generate(),
+            SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 7000)),
+        )
+    }
+
+    #[test]
+    fn live_keys_may_start_empty_but_still_reject_an_identity_conflict() {
+        let service = relay_for_tests();
+        let other = PeerKey::of(&Identity::generate());
+        assert!(service.validate(other, &[]).is_ok());
+        assert!(matches!(service.check(None, &[], KeyCheck::Live), Ok(())));
+
+        let own = PeerKey::of(&service.identity);
+        assert!(service.validate(own, &[]).is_err());
+        assert!(matches!(
+            service.check(None, &[own], KeyCheck::Live),
+            Err(Unfit::Identity)
+        ));
+    }
+
+    #[test]
+    fn explicit_empty_and_fixed_empty_keys_stay_refused() {
+        let live_empty = relay_for_tests().keys(Vec::new());
+        assert!(matches!(
+            live_empty.check(None, &[], KeyCheck::Live),
+            Err(Unfit::NoKeys)
+        ));
+        let other = PeerKey::of(&Identity::generate());
+        assert!(live_empty.validate(other, &[]).is_err());
+
+        let fixed_empty = relay_for_tests();
+        assert!(matches!(
+            fixed_empty.check(None, &[], KeyCheck::Fixed),
+            Err(Unfit::NoKeys)
+        ));
     }
 }

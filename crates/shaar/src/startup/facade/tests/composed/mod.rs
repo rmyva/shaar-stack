@@ -15,8 +15,8 @@ use crate::config::{ConfigError, Fallback, PublishAddress, ValidationKind};
 use crate::network::{ForwardError, NetworkError, ServiceStream};
 use crate::startup::StartupError;
 use crate::startup::facade::{
-    AddressError, AllowList, Client, Network, NetworkSpec, PeerKey, RunningClient, RunningServer,
-    SdkError, Server, Service, StreamPath,
+    AddressError, AllowList, Client, ListenerState, Network, NetworkSpec, PeerKey, RunningClient,
+    RunningServer, SdkError, Server, Service, StreamPath,
 };
 use shaar_ygg::{YggConfig, YggError, YggTransport};
 
@@ -456,16 +456,41 @@ fn assert_target_validation(error: SdkError, kind: ValidationKind) {
 }
 
 #[tokio::test]
-async fn empty_server_allowlist_rejects_omitted_ygg_listener_keys_at_startup() {
+async fn empty_server_allowlist_starts_with_live_ygg_listener_and_refuses_empty_fixed_keys() {
+    let _flake =
+        crate::startup::facade::tests::Flake959Guard::new("bind", || "empty live list".to_owned());
     let bootstrap = UdpSocket::bind(loopback()).await.unwrap();
     let SocketAddr::V4(bootstrap_address) = bootstrap.local_addr().unwrap() else {
         unreachable!("the bootstrap fixture is IPv4 loopback");
     };
-    let listen_address = TcpListener::bind(loopback())
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    let reservation = TcpListener::bind(loopback()).await.unwrap();
+    let listen_address = reservation.local_addr().unwrap();
+    let refused = Server::builder(identity(0xA2))
+        .allow(AllowList::empty())
+        .handler(|_peer, _stream| async {})
+        .network(Network::Custom(NetworkSpec {
+            bootstrap: vec![bootstrap_address.to_string()],
+            ygg_peers: Vec::new(),
+            ygg_listen: Some(vec![format!("tcp://{listen_address}")]),
+            ygg_listen_keys: Some(Vec::new()),
+            ..NetworkSpec::default()
+        }))
+        .fallback(Fallback::Signal)
+        .publish_address(PublishAddress::Off)
+        .build()
+        .expect_err("an empty fixed listener list is refused at build time");
+    assert!(
+        matches!(
+            refused,
+            SdkError::Config(ConfigError::Validation {
+                field: "network.ygg.listen_keys",
+                kind: ValidationKind::TooFew
+            })
+        ),
+        "wrong config error: {refused:?}"
+    );
+    // An empty live list follows the allowlist: it starts and listens, admitting nobody.
+    drop(reservation);
     let server = Server::builder(identity(0xA2))
         .allow(AllowList::empty())
         .handler(|_peer, _stream| async {})
@@ -474,30 +499,24 @@ async fn empty_server_allowlist_rejects_omitted_ygg_listener_keys_at_startup() {
             ygg_peers: Vec::new(),
             ygg_listen: Some(vec![format!("tcp://{listen_address}")]),
             ygg_listen_keys: None,
-            ygg_advertise: None,
-            bootstrap_dns: None,
-            pkarr_relays: None,
-            relay: None,
+            ..NetworkSpec::default()
         }))
         .fallback(Fallback::Signal)
         .publish_address(PublishAddress::Off)
         .build()
-        .unwrap();
-    let error = timeout(WAIT, server.start())
+        .expect("an empty live allowlist builds cleanly");
+    let server = timeout(WAIT, Box::pin(server.start()))
         .await
-        .expect("Server startup rejects empty inferred listener keys")
-        .expect_err("an empty app allowlist cannot authorize a Ygg listener");
-    assert!(
-        matches!(
-            error,
-            SdkError::Startup(StartupError::Ygg(
-                crate::startup::YggStartFailure::InvalidConfig {
-                    field: "network.ygg.listen_keys"
-                }
-            ))
-        ),
-        "wrong startup error: {error:?}"
+        .expect("Server startup resolves")
+        .expect("an empty live allowlist starts cleanly");
+    assert_eq!(
+        server.control().node().borrow().yggdrasil,
+        ListenerState::Listening
     );
+    timeout(WAIT, server.shutdown())
+        .await
+        .expect("shutdown resolves")
+        .expect("shutdown succeeds");
 }
 
 #[tokio::test]

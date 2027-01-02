@@ -231,7 +231,7 @@ async fn a_failed_start_of_the_server_never_tries_its_relay() {
     let busy = TcpListener::bind(loopback()).await.unwrap();
     let relay = RelayService::new(Identity::generate(), busy.local_addr().unwrap())
         .keys([PeerKey::of(&Identity::generate())]);
-    // An empty allowlist cannot authorize the Yggdrasil listener: the role refuses to start.
+    // An unreadable address key fails the role before anything binds, so the relay is never tried.
     let server = Server::builder(Identity::generate())
         .allow(AllowList::empty())
         .handler(|_peer, _stream| async {})
@@ -241,7 +241,8 @@ async fn a_failed_start_of_the_server_never_tries_its_relay() {
             ..NetworkSpec::default()
         }))
         .fallback(Fallback::Signal)
-        .publish_address(PublishAddress::Off)
+        .publish_address(PublishAddress::Encrypted)
+        .address_key_file("absent-address.key")
         .log_sink(sink::capture(&logs))
         .relay(relay)
         .build()
@@ -251,7 +252,7 @@ async fn a_failed_start_of_the_server_never_tries_its_relay() {
         .expect("the start resolves")
         .expect_err("the role refuses to start");
     assert!(
-        matches!(error, SdkError::Startup(StartupError::Ygg(_))),
+        matches!(error, SdkError::Startup(StartupError::AddressKey)),
         "{error:?}"
     );
     assert!(relay_lines(&logs).is_empty());
@@ -441,6 +442,36 @@ async fn missing_configured_relay_key_fails_before_server_binds() {
     let probe = TcpListener::bind(relay_listen).await.unwrap();
     assert_eq!(probe.local_addr().unwrap(), relay_listen);
     net.transit.close().await.unwrap();
+}
+
+/// A Server from a file follows its list as it changes: a list that names nobody yet does not
+/// stop the build when the relay names no keys of its own.
+#[tokio::test]
+async fn a_configured_relay_without_keys_of_its_own_builds_over_an_empty_list() {
+    use super::super::FixtureDir;
+
+    let dir = FixtureDir::new();
+    let (server_key, relay_key) = (dir.0.join("server.key"), dir.0.join("relay.key"));
+    Identity::create_new(&server_key).await.unwrap();
+    Identity::create_new(&relay_key).await.unwrap();
+    let allowlist = dir.0.join("allowed.txt");
+    std::fs::write(&allowlist, "# nobody yet\n").unwrap();
+    let config = dir.0.join("server.ktav");
+    std::fs::write(
+        &config,
+        format!(
+            "target: 127.0.0.1:9000\nkey_file:: {}\nallowlist_path:: {}\nnetwork: {{\n    mainline: {{\n        bootstrap: [\n            127.0.0.1:9\n        ]\n    }}\n    signaling: {{\n        bind: 0.0.0.0:0\n    }}\n    ygg: {{\n        peers: [\n            tcp://127.0.0.1:9\n        ]\n    }}\n    own_relay: {{\n        key_file:: {}\n        listen: 127.0.0.1:7000\n    }}\n}}\n",
+            server_key.display(),
+            allowlist.display(),
+            relay_key.display(),
+        ),
+    )
+    .unwrap();
+
+    let built = timeout(WAIT, Box::pin(Server::from_config_file(&config)))
+        .await
+        .expect("config loading resolves");
+    assert!(built.is_ok(), "{:?}", built.err());
 }
 
 #[tokio::test]
